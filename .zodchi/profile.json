@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "harness-build",
+  "files": ["scripts/build.ts", "scripts/build.spec.ts", "local-dev/prepare.mjs", "local-dev/plugins/dev-workspace/lib/services.js"],
+  "checks": [
+    {"name": "prepare-syntax", "argv": ["node", "--check", "local-dev/prepare.mjs"], "timeoutMs": 60000},
+    {"name": "services-syntax", "argv": ["node", "--check", "local-dev/plugins/dev-workspace/lib/services.js"], "timeoutMs": 60000},
+    {"name": "build-syntax", "argv": ["node", "--check", "scripts/build.ts"], "timeoutMs": 60000},
+    {"name": "build-test-syntax", "argv": ["node", "--check", "scripts/build.spec.ts"], "timeoutMs": 60000}
+  ]
+}

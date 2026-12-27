@@ -1,0 +1,20 @@
+{
+  "version": "1.0.0",
+  "date": "2026-10-23",
+  "source": "ru_pii/detectors.py",
+  "source_sha256": "405405eddd6e99d6b982815845fb9e62588a823a8a4a1784ac65f1d00d87f0ae",
+  "source_bytes": 40295,
+  "upstream_rules": "https://github.com/cloud-ru-tech/guardrails-llm-filter",
+  "source_license_evidence": "README.md: Лицензия / зависимости (Код — MIT), NOTICE (Cloud.ru Apache-2.0)",
+  "port": "Native Node.js 24 ESM; no dependencies, Python, processes, network, NER or OCR at runtime.",
+  "preserved": [
+    "All enabled legacy detector categories, ordering, priorities, checksums, context gates, overlap union, alias normalization.",
+    "Unicode word boundaries and scoped case flags."
+  ],
+  "changes": [
+    "Public mask result exposes text/changed/counts only, never detected raw values.",
+    "Existing typed placeholders are reserved and ignored for idempotence.",
+    "Numeric matches use ASCII digit syntax (Russian document formats); non-ASCII decimal digits are not interpreted as identifiers.",
+    "JavaScript Unicode simple case folding replaces Python IGNORECASE; exotic non-Russian case-fold variants are not promised."
+  ]
+}

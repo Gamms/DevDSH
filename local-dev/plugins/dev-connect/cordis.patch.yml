@@ -1,0 +1,10 @@
+- insert:
+    - id: dev-connect-acp
+      name: dev-connect/acp
+      disabled: !!js "!(process.env.DEVDSH_ACP_CODEX || process.env.DEVDSH_ACP_CLAUDE)"
+    - id: dev-connect-webhook
+      name: dev-connect/webhook
+      disabled: !!js "process.env.DEVDSH_WEBHOOK !== 'on'"
+    - id: dev-connect-digest
+      name: dev-connect/digest
+      disabled: !!js "process.env.DEVDSH_TELEGRAM_DIGEST !== 'on' || !(process.env.DSH_TELEGRAM_TOKEN && process.env.DSH_TELEGRAM_ALLOWED_USER_IDS)"

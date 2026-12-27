@@ -1,0 +1,26 @@
+ru-pii guardrail for LiteLLM
+Copyright (c) 2026
+
+This product includes detection rules derived from
+cloud-ru-tech/guardrails-llm-filter (https://github.com/cloud-ru-tech/guardrails-llm-filter),
+Copyright Cloud.ru, licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0).
+
+Ported and adapted to Python `re` in ru_pii/detectors.py:
+  - pii.fio-ru (declined and ALL-CAPS full names), pii.fio-ru.initials, pii.fio-ru.short (first-name dictionary)
+  - pii.docs.passport (inflected keyword + filler words), pii.docs.kpp
+  - pii.fin.credit-card (brand prefixes), pii.fin.credit-card.context (keyword-gated fallback), pii.fin.cvc, pii.fin.iban
+  - pii.docs.address (three address shapes)
+  - credentials.* and access_tokens.* (DSN with credentials, HTTP auth headers, password assignment with banlist
+    and entropy threshold, OAuth secrets, PEM keys, generic / long tokens, OTP codes)
+  - overlap resolution by span union
+
+Benchmark methodology (hivetrace/pii-bench) follows tests/benchmarks/pii_recall/MULTIBENCH.md of the same project.
+
+Node.js ESM port: ru-pii-core 1.0.0, 2026-10-23.
+Adapted from the user's ru_pii/detectors.py (source SHA-256 in PROVENANCE.json).
+All enabled detector rules and validation logic were ported to native JavaScript.
+Changes: native Unicode regex boundaries, text/count-only public API, stable private
+aliases, reserved placeholders for idempotence; no runtime Python, NER or OCR.
+Original notices above are preserved verbatim. MIT applies to the project code;
+Apache-2.0 applies to the attributed Cloud.ru rules. Both license texts are included.

@@ -1,0 +1,1 @@
+{"name":"dev-workspace","private":true,"version":"1.0.0","type":"module","exports":{"./*":"./lib/*.js","./package.json":"./package.json"}}

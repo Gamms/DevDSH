@@ -1,0 +1,59 @@
+# Freehand preset: a DSH composition of Microsoft Research's Freehand harness
+# (arXiv:2612.02442, https://github.com/microsoft/FreeHand).
+#
+# Kept: one descriptive prompt, one bash tool whose timeout the model sets, a context file the model
+# edits, and a meter line after every model call. Omitted on purpose: file/edit/search tools, todo,
+# plan mode, goals, subagents, skills, web tools, and every compaction or auto-prune row. The model
+# works through the shell and manages its own context; nothing else is decided for it.
+#
+# Vocabulary note: upstream Freehand calls one model call plus its tool runs a "turn" and prints its
+# footer after each; DSH calls that unit a "step" and reserves "turn" for one user input. The prompt
+# therefore says "every model call" instead of borrowing upstream's word.
+- insert:
+    - id: preset-freehand
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: freehand
+        name: Freehand
+        description: Одна командная оболочка и отдельный файл контекста для каждого чата. Модель сама редактирует контекст и видит расход токенов.
+        order: 4.5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              # The whole system prompt. `complete` drops every other section: no harness identity,
+              # no tool guidance, no workflow rules, no reminders from the prompt.
+              complete: true
+              includeRuntimeContext: false
+              prefix: |-
+                You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
+
+                Use the available shell tool (pwsh on Windows, bash on other platforms). Every command sets its own timeout with timeoutMs.
+
+                Your context is an editable JSON file at .freehand/<session id>/context.json under your working directory; every status line ends with its exact path. The framework rewrites it before every model call with the messages you will be sent. Read it and edit it with any tool: change an item's text to replace it, drop items you no longer need, or add an item with "replaces": [startSeq, endSeq] to fold a span of items into one summary of your own — which is also how you reorder. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view a local image, add a user item with "images": ["path/to/image.png"]; you will see it on your next call, and can drop it afterwards. If the file changes, your version is what gets sent next. The file's "how_to_edit" field states the exact rules the framework enforces.
+
+                After every model call the framework appends one status line: turn and step, context size and its share of your window, growth since your last edit, tokens, cost, elapsed time, edit count, and this file's path. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+            config:
+              # Freehand's shell takes a command and a timeout and nothing else: no background-job
+              # parameters, and a timed-out command is killed instead of promoted to a job whose id
+              # the model could not collect anyway (that tool is not in this preset).
+              enableRunInBackground: false
+              promoteOnTimeout: false
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+            config:
+              enableRunInBackground: false
+              promoteOnTimeout: false
+          - id: freehand-context
+            name: 'dsh-freehand'
+            config:
+              file: .freehand/context.json
+              sessionScoped: true
+              singleTool: true
+              requireShell: true
+              gitExclude: local
+              meter: true

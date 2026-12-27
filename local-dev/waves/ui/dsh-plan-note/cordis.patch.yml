@@ -1,0 +1,4 @@
+# dsh-plan-note bundle patch: client-only plan review annotations plugin.
+- insert:
+    - id: dsh-plan-note
+      name: dsh-plan-note

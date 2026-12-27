@@ -1,0 +1,336 @@
+/**
+ * The read-only HTTP surface the browser panel reads.
+ *
+ * ## Why this needs its own fence
+ *
+ * `webServer.register({ kind: 'exact' })` wins over the RPC prefix, which means
+ * these routes sit **outside** the RPC trust boundary. Nothing upstream is
+ * checking the caller for us, so the handler does it, and it does it on the
+ * peer socket address rather than on the `Host` header: a header is whatever
+ * the client typed, while the socket's remote address is observed. The header
+ * is checked too, but only as a second condition — never as the only one.
+ *
+ * ## Why it serves the same queries the command renders
+ *
+ * Every figure comes from `LedgerStore`'s existing methods. The page therefore
+ * cannot disagree with `/tokenledger`, because there is no second aggregation
+ * to drift. That equality is also the acceptance test for the whole UI, which
+ * only works if there is nothing here to get independently wrong.
+ *
+ * ## What is deliberately not exposed
+ *
+ * Counts and identifiers only — the same rule the collector follows. No prompt,
+ * tool argument, response content, or credential is readable through any route
+ * here, and the store holds none of them to begin with.
+ *
+ * @module dsh-tokenledger/http
+ */
+
+import { createRequire } from "node:module";
+
+import { dayKey } from "./usage.js";
+
+/**
+ * This package's version, read from its own manifest.
+ *
+ * Reported on every payload because an install being behind is invisible from
+ * both sides otherwise — the symptom of a stale copy is identical to the
+ * symptom of a broken one.
+ */
+export const VERSION = (() => {
+	try {
+		return createRequire(import.meta.url)("../package.json").version;
+	} catch {
+		return "unknown";
+	}
+})();
+
+/** Route prefix. Exact registrations, so each path is spelled out. */
+export const BASE_PATH = "/api/tokenledger";
+export const USAGE_PATH = `${BASE_PATH}/usage`;
+export const BALANCE_PATH = `${BASE_PATH}/balance`;
+export const ACCOUNTS_PATH = `${BASE_PATH}/accounts`;
+
+/**
+ * How many days the activity strip covers: a full year of whole weeks.
+ *
+ * Twelve weeks fit the panel without scrolling and answered almost nothing —
+ * the point of a heatmap is the shape of a long stretch. The strip scrolls
+ * horizontally and lands on the newest week, which is the GitHub convention and
+ * the one the comparable dashboard uses.
+ */
+export const ACTIVITY_DAYS = 371;
+
+/** `YYYY-MM-DD` for N days back, inclusive of today. */
+function fromDaysAgo(days) {
+	return dayKey(Date.now() - (days - 1) * 86_400_000);
+}
+
+/**
+ * Collapse route rows into one row per (day, model).
+ *
+ * `byRoute` is keyed by `(day, site, provider, model)`, so one model reached
+ * through two relays is two rows — and the day tooltip listed the same model
+ * twice, with each half of its real total. Zero-token rows are dropped as well:
+ * a model that ran nothing that day is not part of that day's breakdown.
+ *
+ * @param rows - route rows for the activity window.
+ * @returns `{ day, model, tokens }`, descending by tokens within each day.
+ */
+export function dailyModels(rows) {
+	const byKey = new Map();
+	for (const row of rows) {
+		if (!(row.tokens > 0)) continue;
+		const key = `${row.day}\u0000${row.model}`;
+		const hit = byKey.get(key);
+		if (hit === undefined) byKey.set(key, { day: row.day, model: row.model, tokens: row.tokens });
+		else hit.tokens += row.tokens;
+	}
+	return [...byKey.values()].sort((a, b) => (a.day === b.day ? b.tokens - a.tokens : a.day < b.day ? -1 : 1));
+}
+
+/**
+ * The host's IANA zone and UTC offset, as the panel should print it.
+ *
+ * @returns `{ name, offset }`, e.g. `{ name: "Asia/Shanghai", offset: "UTC+08:00" }`.
+ */
+export function hostTimeZone(now = new Date()) {
+	// getTimezoneOffset is minutes WEST of UTC, so its sign is inverted from how
+	// an offset is written.
+	const minutes = -now.getTimezoneOffset();
+	const sign = minutes < 0 ? "-" : "+";
+	const abs = Math.abs(minutes);
+	const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+	const mm = String(abs % 60).padStart(2, "0");
+	let name;
+	try {
+		name = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	} catch {
+		name = undefined;
+	}
+	return { name, offset: `UTC${sign}${hh}:${mm}` };
+}
+
+/** First day of the current month, in local time — the store keys days that way. */
+function monthStart() {
+	const now = new Date();
+	return dayKey(new Date(now.getFullYear(), now.getMonth(), 1).getTime());
+}
+
+/**
+ * Loopback test for a bare address.
+ *
+ * IPv6-mapped IPv4 (`::ffff:127.0.0.1`) is what Node reports on a dual-stack
+ * listener, so it has to be recognized or every local request looks foreign.
+ */
+export function isLoopbackAddress(address) {
+	if (typeof address !== "string" || address === "") return false;
+	const bare = address.startsWith("::ffff:") ? address.slice(7) : address;
+	if (bare === "::1" || bare === "localhost") return true;
+	return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bare);
+}
+
+/** Host header without its port, tolerating a bracketed IPv6 literal. */
+export function hostNameOf(header) {
+	if (typeof header !== "string" || header === "") return "";
+	if (header.startsWith("[")) return header.slice(1, header.indexOf("]"));
+	const colon = header.lastIndexOf(":");
+	return colon === -1 ? header : header.slice(0, colon);
+}
+
+/**
+ * Decide whether a request may be served.
+ *
+ * @returns `undefined` when the request is acceptable, otherwise
+ *   `{ status, body }` to send back.
+ */
+export function screenRequest(req) {
+	if (req?.method !== "GET") return { status: 405, body: { ok: false, error: "method-not-allowed" } };
+	const peerOk = isLoopbackAddress(req.socket?.remoteAddress);
+	const hostOk = isLoopbackAddress(hostNameOf(req.headers?.host));
+	// Both, and the peer address is the one that cannot be forged.
+	if (peerOk && hostOk) return undefined;
+	return { status: 403, body: { ok: false, error: "forbidden" } };
+}
+
+/** The `?account=` a balance request names, or undefined for the first one. */
+export function accountOf(url) {
+	try {
+		const value = new URL(url ?? "/", "http://localhost").searchParams.get("account");
+		return value === null || value === "" ? undefined : value;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Parse `?days=` / `?site=` into the range the store queries take. */
+export function parseQuery(url) {
+	let params;
+	try {
+		params = new URL(url ?? "/", "http://localhost").searchParams;
+	} catch {
+		return { range: {}, site: undefined };
+	}
+	const days = Number.parseInt(params.get("days") ?? "", 10);
+	const site = params.get("site") ?? undefined;
+	return {
+		range: Number.isFinite(days) && days > 0 ? { from: fromDaysAgo(days) } : {},
+		site: site === "" ? undefined : site
+	};
+}
+
+/**
+ * Build the whole panel payload in one read.
+ *
+ * One request rather than six: the panel renders as a unit, and six requests
+ * would let its sections disagree with each other while they land.
+ *
+ * @param deps - `{ store, sites, priced }`.
+ * @param query - `{ range, site }` from {@link parseQuery}.
+ */
+export function usagePayload(deps, query) {
+	const { store, sites, priced } = deps;
+	const { range, site } = query;
+	return {
+		ok: true,
+		// So "is my install current?" is answerable in one request. Several rounds
+		// were spent on a panel that was absent because the installed copy predated
+		// the fix, with no way to see that from either side.
+		version: VERSION,
+		generatedAt: Date.now(),
+		// The HOST's zone, not the browser's. Days are grouped by the local time
+		// of the process that folded them, so a harness on a server in UTC read
+		// from a browser in UTC+8 has its days cut at a boundary the reader does
+		// not share. Labelling the browser's zone would be confidently wrong.
+		timeZone: hostTimeZone(),
+		range,
+		site,
+		totals: store.totals(range, site),
+		days: store.byDay(range, site),
+		// The three windows the panel shows side by side, each a whole figure
+		// rather than a slice of the selected range: "today" and "this month" and
+		// "all time" are the questions people actually ask, and reading them off
+		// one selector means changing it three times.
+		windows: {
+			today: store.totals({ from: dayKey(Date.now()) }, site),
+			month: store.totals({ from: monthStart() }, site),
+			all: store.totals({}, site)
+		},
+		// The activity strip has its OWN window, deliberately. Tied to the
+		// selected range it collapsed to a single cell whenever "today" was
+		// picked — a heatmap of one day is not a heatmap, and it read as broken.
+		activity: store.byDay({ from: fromDaysAgo(ACTIVITY_DAYS) }, site),
+		// Per-day, per-model rows for the same window, so hovering a cell can
+		// show what ran that day rather than only how much. Sent with the panel
+		// rather than fetched per hover: a request on mouseover would lag behind
+		// the pointer, and these are counts, not content.
+		activityModels: dailyModels(store.byRoute({ from: fromDaysAgo(ACTIVITY_DAYS) }, site)),
+		models: store.byModel(range, site),
+		// Site rows are never filtered by the current selection: the breakdown is
+		// how you CHANGE that selection, so hiding the others would strand you.
+		sites: store.bySite(range),
+		providers: store.byProvider(range, site),
+		// Configured/discovered sites carry the routes and software behind each
+		// row, which the totals alone cannot say.
+		directory: (sites?.() ?? []).map((s) => ({
+			id: s.id,
+			routes: s.routes ?? [],
+			type: s.type,
+			discovered: s.discovered !== false
+		})),
+		// The picker renders with the panel rather than after a second round
+		// trip; it is a list of names and origins, no keys and no network.
+		accounts: deps.accounts?.() ?? [],
+		// When the logs were last read, as distinct from when they last changed.
+		// The checkpoint table only advances on a session that moved, so a quiet
+		// hour left the panel claiming to be an hour stale while its figures were
+		// exactly right.
+		lastSweepAt: deps.lastSweepAt?.(),
+		collection: deps.lastSweep?.(), // devdsh-tokenledger-r116-v2: неполные данные видны оператору.
+		diagnostics: store.diagnostics(),
+		priced: priced?.(range, site) ?? null
+	};
+}
+
+/**
+ * Register the read-only routes, if this composition has a web server.
+ *
+ * `webServer` is reached through `ctx.get` rather than declared in `inject`,
+ * for the same reason `commands` and `settings` are: a headless composition
+ * must still collect usage, and Cordis's `inject` has no optional form.
+ *
+ * @returns whether the routes were registered.
+ */
+export function registerRoutes(ctx, deps) {
+	// WAITED FOR, not sampled. `ctx.get` at mount time answers undefined for a
+	// service that mounts later, and on a real install `webServer` is one of
+	// them: the routes silently never registered and the panel got a 404 from a
+	// plugin whose host half had demonstrably loaded. This is the third time the
+	// same mistake has shipped — `settings` twice, now this — so the sampling
+	// form is not used for an optional service anywhere in this package.
+	if (typeof ctx.inject !== "function") {
+		const immediate = typeof ctx.get === "function" ? ctx.get("webServer") : undefined;
+		if (immediate === undefined || typeof immediate.register !== "function") return false;
+		return attachRoutes(ctx, immediate, deps);
+	}
+	ctx.inject(["webServer"], (scoped) => {
+		attachRoutes(scoped, scoped.webServer, deps);
+		deps.logger?.info?.("tokenledger: serving %s and %s", USAGE_PATH, BALANCE_PATH);
+	});
+	return true;
+}
+
+/**
+ * Register the routes on a context that already has the web server.
+ *
+ * @returns true, so the caller can report that a surface exists.
+ */
+function attachRoutes(ctx, webServer, deps) {
+	const logger = deps.logger;
+
+	const send = (res, status, value) => {
+		const body = JSON.stringify(value);
+		res.writeHead(status, {
+			"content-type": "application/json; charset=utf-8",
+			"cache-control": "no-cache"
+		});
+		res.end(body);
+	};
+
+	const route = (path, build, label) => {
+		ctx.effect(
+			() =>
+				webServer.register({
+					kind: "exact",
+					path,
+					handler: async (req, res) => {
+						const refused = screenRequest(req);
+						if (refused !== undefined) return send(res, refused.status, refused.body);
+						try {
+							send(res, 200, await build(parseQuery(req.url), req.url));
+						} catch (error) {
+							// A failed read is this plugin's problem, never the harness's.
+							logger?.warn?.("tokenledger: %s failed: %s", path, error?.message ?? error);
+							send(res, 500, { ok: false, error: "internal" });
+						}
+					}
+				}),
+			label
+		);
+	};
+
+	route(USAGE_PATH, async (query) => {
+		await deps.sweep?.();
+		return usagePayload(deps, query);
+	}, "tokenledger usage route");
+
+	if (typeof deps.balance === "function") {
+		route(
+			BALANCE_PATH,
+			async (query, url) => deps.balance(accountOf(url)),
+			"tokenledger balance route"
+		);
+	}
+
+	return true;
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent in Terminal",
+    "description": "Adds a Terminal button in the chat header, a terminal icon on project rows, a /terminal command in the composer + menu, plus entries in project (right-click and ...), chat header, and Files folder menus. Opens a plain terminal or any installed console CLI client (Codex, Claude Code, Grok, Kimi, Cursor, OpenCode, Gemini, Qwen, Antigravity, Pi, Hermes) in the project folder over the chat."
+  }
+}

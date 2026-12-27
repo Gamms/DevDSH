@@ -1,0 +1,48 @@
+# Bundle patch for dsh-plugin-atlassian.
+#
+# One row on the HOST composition: `dsh-mcp-client`-style tool registration
+# keeps one explicitly authorized account transport. Tool registrations belong
+# to each enabled agent; optional projectPresets selects per-project activation.
+# Without projectPresets, the independent plugin is enabled for every agent.
+#
+# `name` MUST equal the package name: `dsh-client-modules` resolves the
+# package's `package.json` by it to find the browser half.
+- insert:
+    - id: atlassian
+      name: dsh-plugin-atlassian
+      config:
+        serverName: atlassian
+        url: https://mcp.atlassian.com/v2/mcp?tools=all
+        # Loopback port for the OAuth redirect URI. Must stay stable across
+        # restarts: the dynamic client registration binds this exact URI, and
+        # a changed port invalidates the stored client registration.
+        redirectPort: 3334
+        # Expected site, shown in Settings and checked after authorization.
+        #
+        # Deliberately empty. This patch ships inside the npm package, so it is
+        # every installer's default — pinning a real site here would show a
+        # bogus "site mismatch" warning to everyone else. Set your own site in
+        # YOUR profile's cordis.patch.yml instead. A patch replaces the whole
+        # `config` block rather than merging, so restate the other keys too.
+        expectedSite: ''
+        toolCallTimeoutMs: 60000
+        authorizationTimeoutMs: 300000
+        autoOpenBrowser: true
+        # The Jira board panel.
+        board:
+          # JQL the board opens with. Empty selects the built-in default view,
+          # `updated >= -180d AND statusCategory != Done` — work in flight,
+          # because a long backlog otherwise buries it. Every view is bounded:
+          # Atlassian refuses a wholly unconstrained search. The panel's own view
+          # selector and JQL box override this for the session.
+          jql: ''
+          # Issues fetched per refresh (the server caps a page at 100).
+          limit: 50
+          # Deadline for one board read: a search, plus the site-registry
+          # lookup on a cold start, so it is allowed to outlast a tool call.
+          timeoutMs: 90000
+          # Instruction sent when an issue is handed to an agent. `{{key}}` and
+          # `{{summary}}` are substituted; empty selects the built-in template,
+          # which tells the agent to verify before editing and NOT to change the
+          # Jira workflow — status transitions stay the user's call.
+          promptTemplate: ''

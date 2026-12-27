@@ -1,0 +1,28 @@
+{
+  "name": "dsh-ru-pii",
+  "version": "0.1.0",
+  "description": "Локальная защита персональных данных РФ. По умолчанию выключена; включите плагин для маскирования текста перед отправкой модели. При включении вложения без OCR и внешние делегаты блокируются.",
+  "icon": "./icon.svg",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*": "./locale/*"
+  },
+  "files": [
+    "icon.svg",
+    "index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale",
+    "pii-privacy.js",
+    "project-root.js",
+    "ru-pii-core"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

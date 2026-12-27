@@ -1,0 +1,6 @@
+# Keep upstream whitespace in bundled browser libraries and license notices.
+admin/dsh-ops/licenses/** -whitespace
+admin/dsh-remote/lib/vendor/** -whitespace
+ui/dsh-better-sidebar/lib/client-editor.js -whitespace
+ui/dsh-better-sidebar/lib/client-mermaid.js -whitespace
+ui/dsh-genui/lib/assets/** -whitespace

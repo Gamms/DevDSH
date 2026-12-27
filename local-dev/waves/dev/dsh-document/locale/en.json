@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Document Reader",
+    "description": "Lets the model read Word, PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV, and PDF files as Markdown, page by page, locally and without an API key."
+  }
+}

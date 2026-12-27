@@ -1,0 +1,33 @@
+{
+  "name": "dev-memory",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./openviking": "./lib/openviking-core.js",
+    "./cognee": "./lib/memory-workspace.js",
+    "./memory-workspace": "./lib/memory-workspace.js",
+    "./history-recall": "./lib/history-recall.js",
+    "./chat-token-budget": "./lib/chat-token-budget.js",
+    "./context-restore": "./lib/context-restore.js",
+    "./context-compaction": "./lib/context-compaction.js",
+    "./context-import": "./lib/context-import.js",
+    "./knowledge": "./lib/knowledge.js",
+    "./evolve-writer": "./lib/evolve-writer.js",
+    "./project-context": "./lib/project-context.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "platform": "web"
+    }
+  }
+}

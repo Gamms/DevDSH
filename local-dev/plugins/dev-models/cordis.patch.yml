@@ -1,0 +1,11 @@
+﻿- insert:
+    - id: llm-fallbacks
+      name: dsh-llm-fallbacks
+      config:
+        enabled: true
+        roleAutoMatch: true
+        presets: none
+    - id: dev-model-orchestration
+      name: dev-models/model-orchestration
+      config:
+        roles: {}

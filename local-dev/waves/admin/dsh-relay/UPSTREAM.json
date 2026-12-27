@@ -1,0 +1,23 @@
+{
+  "name": "dsh-relay",
+  "version": "0.5.1",
+  "repository": "https://github.com/sorsama/deepseek-harness-relay",
+  "commit": "4aa709b16a7871e83ffd70b7349ee80511967b09",
+  "npmIntegrity": "sha512-HReb39CpOii0yklxIgu4z05pvT5RZjGJuCVXICoiLMbS2kcOApY/x+OdpY60Qo3J36J2X03CeyF4E5m1/zwsLg==",
+  "tarballSha256": "87647da5bf363c38158fd97bd6b367da2402ade14a33f845b4c807e5daa6bcf6",
+  "sourceZipSha256": "9309a0dfd275513f831746e1059c80346a19015ea2266d1a47ed0260ddf4e78e",
+  "compiledSha256": "ab0f5f996ad049fb633aad6f1441e2a7a439f84413d230b97e83c0184cc795e1",
+  "desktopSha256": "e2b4a2683b8d67c7841922128522d8334bde88f67b53b9d032df90235c0a394e",
+  "reason": "Desktop 0.5.1 с прежними проверками доступа и русским интерфейсом.",
+  "build": "esbuild 0.28.2: bundle ESM node es2024 packages=external, перенос дельты Desktop, локализация клиента через locales/plugins/dsh-relay.ru.json.",
+  "manifestChanges": "Removed lifecycle scripts, devDependencies, packageManager and dsh auto-load metadata; pinned tested runtime dependencies; Desktop imports library API and owns lifecycle/settings.",
+  "sourceAdaptations": [
+    "Desktop component export facade (including plainConfig, HarnessSessionResolver, pairingOrigins, systemInterfaces).",
+    "Optional deniedPaths before HTTP/WS proxy normalization.",
+    "Optional requireCredentials removes loopback exemption on public listener, including headerless local reverse proxies.",
+    "Destroy pending upstream HTTP/WS requests when downstream closes; track upgrade sockets before handshake (both destroyAll and per-owner destroyOwned).",
+    "Russian browser login, pairing claim, WebView handoff error, and access error pages.",
+    "Сохранена прежняя авторизация маршрута /relay. Анонимный доступ из версии 0.5.1 не включён."
+  ],
+  "sourceZipUrl": "https://codeload.github.com/sorsama/deepseek-harness-relay/zip/refs/tags/v0.5.1"
+}

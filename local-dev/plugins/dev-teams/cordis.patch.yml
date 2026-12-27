@@ -1,0 +1,25 @@
+- insert:
+    - id: dev-teams-workflow-policy
+      name: dev-teams/workflow-policy
+    - id: dev-teams-work-mode
+      name: dev-teams/work-mode
+    - id: dev-teams-delegation-limits
+      name: dev-teams/delegation-limits
+    - id: dev-teams-handoff-contract
+      name: dev-teams/handoff-contract
+    - id: dev-teams-role-bindings
+      name: dev-teams/agent-team-roles
+    - id: dev-teams-policy
+      name: dev-teams/agent-teams-policy
+    - id: dev-teams-execution
+      name: dev-teams/agent-teams
+    - id: dev-teams-skill-subagent
+      name: dev-teams/skill-subagent
+    - id: dev-teams-goal-policy
+      name: dev-teams/goal-policy
+    - id: dev-teams-auto-continue
+      name: dev-teams/auto-continue
+    - id: dev-teams-autonomy
+      name: dev-teams/autonomy
+    - id: dev-teams-evidence-ledger
+      name: dev-teams/evidence-ledger

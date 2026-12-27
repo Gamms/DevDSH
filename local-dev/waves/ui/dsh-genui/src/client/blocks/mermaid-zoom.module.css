@@ -1,0 +1,398 @@
+/* Mermaid 的放大入口与预览对话框。
+   对话框留在块子树内（与单图查看器同一做法），继承宿主 --dsw-* 主题令牌；
+   独立 artifact 导出页没有宿主令牌时由 --dsl-g-* 兜底。 */
+
+.host:focus {
+  outline: none;
+}
+
+/* 宿主消息体（.markdown）会给后代继承 overflow-wrap: anywhere。Mermaid 的
+   HTML 标签按测量结果绘制在 foreignObject 里，再继承这个规则会二次折行并被
+   裁掉；卡片与放大舞台里的 SVG 恢复默认断词。 */
+.host,
+.surface {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.frame {
+  position: relative;
+  width: 100%;
+  max-width: min(100%, var(--genui-mermaid-max-width, 720px));
+  min-width: 0;
+}
+
+.diagram {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  cursor: zoom-in;
+}
+
+/* 卡片尺寸策略（宿主配置，写在 .frame 的 data 属性上）：
+   - auto：自然尺寸展示，不放大撑满卡片，也不限高；
+   - fixed + scroll：固定视口高度，超出部分在卡片内滚动；
+   - fixed + scale：整图等比缩小塞进固定高度，字太小可点开放大查看。 */
+.frame[data-mermaid-mode='fixed'] {
+  overflow: hidden;
+}
+.frame[data-mermaid-mode='fixed'][data-mermaid-overflow='scroll'] .diagram {
+  height: 100%;
+  overflow-y: auto;
+  align-items: flex-start;
+}
+.frame[data-mermaid-mode='fixed'][data-mermaid-overflow='scale'] .diagram {
+  height: 100%;
+  align-items: center;
+}
+.frame[data-mermaid-mode='fixed'][data-mermaid-overflow='scale'] .diagram svg {
+  width: auto;
+  height: 100%;
+  max-height: 100%;
+  max-width: 100% !important;
+}
+
+/* 卡片里的 SVG 由 GenuiBlock.module.css 的 `.mermaid svg` 约束尺寸。
+   这里不再重复声明，也不把它包进 button：Mermaid 的 foreignObject 里有 div，
+   `click A "url"` 还会生成 <a>，两者进 button 都不是有效内容模型。 */
+
+.opener {
+  position: absolute;
+  right: var(--dsl-g-gap-sm, 8px);
+  bottom: var(--dsl-g-gap-sm, 8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--dsl-g-border);
+  border-radius: var(--dsl-g-radius-control, 8px);
+  background: var(--dsl-g-surface);
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  cursor: zoom-in;
+}
+
+.opener:focus-visible {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
+}
+
+.expand {
+  font-size: var(--dsl-g-font-body, 14.5px);
+  line-height: 1;
+  pointer-events: none;
+}
+
+.dialog {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: min(1200px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: var(--dsl-g-gap-md, 12px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid var(--dsl-g-border-surface, var(--dsl-g-border));
+  border-radius: var(--dsl-g-radius-surface, 12px);
+  background: var(--dsw-alias-bg-layer-2, var(--dsl-g-surface));
+  color: var(--dsw-alias-label-primary, inherit);
+  box-shadow: var(--dsl-g-shadow-overlay, var(--dsl-g-shadow-card));
+}
+
+/* showModal() 让页面 inert，但滚动链仍会穿过对话框；contain 封住这一侧。
+   真正阻断滚轮的是舞台上的非被动 wheel 监听，::backdrop 不是滚动容器。 */
+.dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+/* 原生全屏作用在 dialog 内的 shell（Chrome 不允许 <dialog> 本身全屏）：
+   shell 进入 top layer 铺满视口，舞台吃掉工具栏与提示之间的剩余高度。 */
+.dialog.fullscreenHost {
+  inset: 0;
+  width: 100vw;
+  max-width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 34px - 2 * var(--dsl-g-gap-md, 12px));
+}
+
+.shell.fullscreen {
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  background: var(--dsw-alias-bg-layer-2, var(--dsl-g-surface));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.shell.fullscreen .head {
+  flex: none;
+  margin-bottom: 0;
+  padding: var(--dsl-g-gap-sm, 8px) var(--dsl-g-gap-md, 12px);
+}
+
+.shell.fullscreen .stage {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  border-right: 0;
+  border-left: 0;
+  border-radius: 0;
+}
+
+.shell.fullscreen .hint {
+  flex: none;
+  margin: 0;
+  padding: var(--dsl-g-gap-xs, 4px) var(--dsl-g-gap-md, 12px) var(--dsl-g-gap-sm, 8px);
+}
+
+.head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dsl-g-gap-md, 12px);
+  margin-bottom: var(--dsl-g-gap-sm, 8px);
+}
+
+.title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--dsl-g-font-h3, 16px);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dsl-g-gap-xs, 4px);
+  flex: none;
+  max-width: 100%;
+}
+
+/* Give the optional pan/zoom controls their own space. Opening them must
+   never push the close button off screen or cover the chart. */
+.shell .head:has(details[open]) {
+  padding-bottom: 36px;
+}
+.tools > details[open] { flex: none; }
+.tools [role="toolbar"] {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 4px;
+  justify-content: safe center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.tools [role="toolbar"] button { flex: none; }
+.fullscreenIcon { display: none; }
+
+.tool,
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dsl-g-border);
+  border-radius: var(--dsl-g-radius-control, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font: inherit;
+  font-size: var(--dsl-g-font-title, 13.5px);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tool:not(:disabled):hover,
+.close:hover {
+  border-color: var(--dsl-g-accent);
+  color: var(--dsw-alias-label-primary);
+}
+
+.tool:not(:disabled):active,
+.close:active {
+  transform: var(--dsl-g-active-press, translateY(1px));
+}
+
+.tool:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.tool:focus-visible,
+.close:focus-visible {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
+}
+
+.close {
+  font-size: var(--dsl-g-font-h3, 16px);
+}
+
+@media (max-width: 520px) {
+  .head { gap: 4px; }
+  .tool, .close {
+    padding-inline: 4px;
+    border-color: transparent;
+  }
+  .tool:hover, .close:hover { background: var(--dsl-g-hover); }
+  .fullscreenLabel { display: none; }
+  .fullscreenIcon { display: block; }
+}
+
+/* 舞台吃掉指针与滚轮，缩放只作用在 surface 的 transform 上。 */
+.stage {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 72vh;
+  height: 72dvh;
+  overflow: hidden;
+  border: 1px solid var(--dsl-g-border);
+  border-radius: var(--dsl-g-radius-control, 8px);
+  background: var(--dsw-alias-bg-layer-1, var(--dsl-g-surface));
+  cursor: grab;
+  touch-action: none;
+}
+
+.stage:active {
+  cursor: grabbing;
+}
+
+.stage:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: -2px;
+}
+
+.surface {
+  display: block;
+  flex: none;
+  height: 100%;
+  max-width: 100%;
+  transform-origin: center center;
+  /* 不能声明 will-change: transform：它会把 surface 提升成独立合成层，
+     按初始 fit 尺寸（约 248x648）栅格化成一张纹理，之后放大 4x/8x
+     只是拉伸这张旧纹理，文字必糊。不声明时浏览器会随 transform 变化
+     按当前尺寸重新栅格化矢量内容。 */
+  user-select: none;
+}
+
+/* Mermaid 输出的是 width="100%" 的 inline SVG，父容器没有固有宽度时
+   width:auto 会解析成 0。以舞台高度为基准 fit，宽度按 viewBox 比例派生。
+   Mermaid 还会写 inline `max-width: <viewBox 宽>px`，宽图据此撑破舞台，
+   这里用舞台宽度封顶（!important 只用于压过那段 inline style）。
+   对话框是 .mermaid 的兄弟而非后代，不会被 `.mermaid svg` 命中。 */
+.surface :global(svg) {
+  display: block;
+  width: auto;
+  height: 100%;
+  max-height: 100%;
+  max-width: 100% !important;
+}
+
+.hint {
+  margin: var(--dsl-g-gap-sm, 8px) 0 0;
+  color: var(--dsw-alias-label-tertiary, inherit);
+  font-size: var(--dsl-g-font-meta, 12.5px);
+  text-align: center;
+}
+
+.chartBox {
+  position: relative;
+}
+
+.chartActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.chartActionBtn {
+  align-self: flex-end;
+  flex: none;
+  padding: 0;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, CanvasText);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.chartActionBtn:hover {
+  background: var(--dsl-g-hover);
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.chartActionBtn:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 2px;
+}
+
+.surface :global(img) {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* Percentage-width charts have no intrinsic width for a shrink-to-fit stage. */
+.surface:has(> [data-genui-chart]),
+.surface:has(> img) {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+}
+
+.surface > [data-genui-chart] {
+  width: 100%;
+  min-width: 0;
+}
+
+.surface [data-genui-line] > svg {
+  width: 100%;
+  height: auto;
+}

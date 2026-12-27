@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "文档读取",
+    "description": "让模型读取 Word、PowerPoint、Excel、OpenDocument、RTF、EPUB、CSV 和 PDF 文件，转换成 Markdown，可分页读取，本地处理，无需 API Key。"
+  }
+}

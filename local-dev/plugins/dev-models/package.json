@@ -1,0 +1,21 @@
+{
+  "name": "dev-models",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./lib/model-orchestration.js",
+    "./model-orchestration": "./lib/model-orchestration.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  }
+}

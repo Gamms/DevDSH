@@ -1,0 +1,51 @@
+{
+  "name": "dsh-plan-note",
+  "version": "0.1.2",
+  "description": "Замечания к выделенным фрагментам плана в режиме /plan DSH (адаптация 0-0-user/dsh-plan-note@0.1.2, MIT).",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "LICENSE",
+    "NOTICE",
+    "BUNDLE-PROVENANCE.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": "0.4.0-rc.1"
+  },
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "plan-mode",
+    "plan-review",
+    "annotations"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0-0-user/dsh-plan-note.git"
+  },
+  "homepage": "https://github.com/0-0-user/dsh-plan-note#readme"
+}

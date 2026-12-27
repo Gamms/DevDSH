@@ -1,0 +1,19 @@
+dsh-plan-note (DevDSH adaptation)
+
+Upstream project: https://github.com/0-0-user/dsh-plan-note
+Upstream version: 0.1.2
+Upstream license: MIT (see LICENSE)
+Upstream lib/client.js git blob SHA-1: 1d7d1baf8ce473d8ec6be5112d705a3039c54eaf
+
+Narrow compatibility and localization adaptations for DevDSH Desktop:
+1. Set priority: -1 on chain slot "conversation.composer" so plan-review takes precedence
+   over built-in @deepseek-ai/dsh-client-ui-user-questions (priority 0) while leaving regular
+   ask_user_question prompts untouched.
+2. Wrap "sidebar.right.pane.tab" registration in ctx.slots.inject("sidebar.right.pane.tab", ...)
+   to avoid startup failure when loaded before the right sidebar declares the slot.
+3. Isolate sessionStorage drafts and React PlanNoteBar key by pending.key / question.intent.callId
+   so multi-round plan review and parallel sessions do not share stale state.
+4. Dismiss continued RPC plan-review cards after pending.answer() settles (matching native
+   PlanReviewPanel behavior on DSH 0.2.2-rc.5).
+5. Full Russian UI and Russian feedback template (matching locales/plugins/dsh-plan-note.ru.json).
+6. Declare engines.dsh ">=0.2.2-rc.1 <0.3.0" and dsh.client.inject for native 0.2.2-rc.5 loading.

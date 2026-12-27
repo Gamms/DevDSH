@@ -1,0 +1,22 @@
+{
+  "name": "dev-connect",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "exports": {
+    "./acp": "./lib/acp.js",
+    "./webhook": "./lib/webhook.js",
+    "./digest": "./lib/digest.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.2.1",
+    "@deepseek-ai/dsh-home-paths": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-subagent-acp": "0.4.0-rc.1"
+  }
+}

@@ -1,0 +1,8 @@
+!plugins/*/lib/
+!plugins/*/lib/**
+!plugins/dsh-llm-fallbacks/dist/
+!plugins/dsh-llm-fallbacks/dist/**
+!waves/**/lib/
+!waves/**/lib/**
+!waves/**/dist/
+!waves/**/dist/**

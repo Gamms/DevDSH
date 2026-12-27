@@ -1,0 +1,1981 @@
+import { canRetryVerification, canSalvage, favoured, verdictOf } from './run-view.js';
+export { publicView, verdictOf } from './run-view.js';
+import { attestOrphanedCopy, planCopyCleanup, sourceMissing } from './copy-resources.js';
+import path from 'node:path';
+import { randomBytes, randomInt } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, rm, rmdir } from 'node:fs/promises';
+import { addOwnedWorktree, ALWAYS_EXCLUDED, YARN_RUNTIME_FILES, captureChange, changedPaths, commitTree, dropRefs, ensureWorktreePool, git, gitTry, headCommit, ownedCopyTree, ownedWorktreeAdmin, pinRef, readPatchSha, removeOwnedWorktree, snapshotTree, treeOf, withRepositoryWrite, writePatch } from './git.js';
+import { adoptAsBranch, AdoptError, CandidateWriteError, checkWritten, pinPreAdopt, preflight, targetChanges, undoAdoption, writeCandidate } from './adopt.js';
+import { newFileTransferRef } from './file-transfer.js';
+import { classifyCandidateFailure, classifyProviderFailure } from './candidate-failure.js';
+import { installFailure } from './install-failure.js';
+import { launchBrowser, runBrowserCheck, runCommandChecks } from './checks.js';
+import { acceptanceChanges, buildAcceptance, inspectProject, installArgv, LOCKFILES, managerVersionIssue, profileProject, scriptArgv, staticEntry } from './project.js';
+import { isPreviewProcess, startScriptPreview, startStaticPreview, startVitePreview, PreviewError } from './preview.js';
+import { createPrivateWorkspace, resolveWorkspace } from './workspace.js';
+import { exportFolderName, exportTree, exportUndoDirectory, freeFolder, removeExport } from './export.js';
+import { diagnosticText, killTree, observeProcess, ProcessStopError, waitGone } from './proc.js';
+import { COMMAND_MISSING, prepareProjectProcess, runProjectProcess } from './project-process.js';
+import { WindowsCompatObserver } from './windows-compat.js';
+import { BusyError, newRunId, RunStore, StaleRecordError } from './run-store.js';
+import { isRunId } from './record-validation.js';
+import { BALANCED, candidatePrompt } from './strategies.js';
+import { defaultStyleChoices, strategyFor } from './styles.js';
+import { readTrace, traceFile, writeTrace } from './trace.js';
+import { copyTree, manifestDigests, removeTree, sameManifests, stageManifests, warmable } from './deps-warm.js';
+import { EMPTY_HOST_STOP, EMPTY_TOKEN_STOP, MODEL_FAILURE, textPrefix } from './text.js';
+import { CANDIDATE_LABELS, MAX_CANDIDATES, MAX_PICK_NOTE, MIN_CANDIDATES, validTokenBudget, PICK_REASONS, RUN_COORDINATION, RUN_SCHEMA } from './types.js';
+export function candidatePlan(input) {
+    const mode = input.mode ?? 'same-model';
+    const count = input.candidates ?? (mode === 'cross-model' ? input.routes?.length : input.strategies?.length) ?? 2;
+    if (!Number.isSafeInteger(count) || count < MIN_CANDIDATES || count > MAX_CANDIDATES)
+        throw new Error(`版本数需要在 ${MIN_CANDIDATES} 到 ${MAX_CANDIDATES} 之间`);
+    if (mode === 'cross-model') {
+        const routes = [...(input.routes ?? [])];
+        if (routes.length !== count || routes.some(route => route.model === undefined))
+            throw new Error(`多个模型模式需要为 ${count} 个版本分别选择模型`);
+        const keys = routes.map(route => `${route.provider ?? ''}\u0000${route.model}\u0000${route.reasoningEffort ?? ''}`);
+        if (new Set(keys).size !== keys.length)
+            throw new Error('多个模型模式需要选择互不相同的模型');
+        const shared = input.strategies?.[0] ?? BALANCED;
+        return { mode, routes, strategies: routes.map(() => shared) };
+    }
+    const route = input.routes?.[0] ?? {};
+    const strategies = [...(input.strategies ?? defaultStyleChoices(count).map(strategyFor))];
+    if (strategies.length !== count)
+        throw new Error(`需要为 ${count} 个版本各选一种风格`);
+    return { mode, routes: strategies.map(() => route), strategies };
+}
+const SUMMARY_MAX = 60_000;
+export function boundSummary(text) {
+    return text.length > SUMMARY_MAX ? `${textPrefix(text, SUMMARY_MAX)}\n\n[…]` : text;
+}
+export const DEFAULT_GENERATION_MS = 30 * 60_000;
+const SETTLED = new Set(['ready', 'failed', 'cancelled', 'interrupted']);
+function verificationDuration(c) {
+    const timings = ['installing', 'verifying', 'previewing'].flatMap(stage => c.timings[stage] ? [c.timings[stage]] : []);
+    return timings.some(t => t.endedAt === undefined) ? undefined : timings.reduce((sum, t) => sum + Math.max(0, t.endedAt - t.startedAt), 0);
+}
+export class ChoiceChangedError extends Error {
+    constructor() { super('选择已变化，请刷新后再说明理由。'); this.name = 'ChoiceChangedError'; }
+}
+export class Comparer {
+    opts;
+    store;
+    live = new Map();
+    queues = new Map();
+    startReservations = new Set();
+    operations = new Set();
+    owners = new Map();
+    ownerUses = new Map();
+    adoptionControllers = new Map();
+    lifetime = new AbortController();
+    closing = false;
+    disposal;
+    constructor(opts) {
+        this.opts = opts;
+        if (!Number.isSafeInteger(opts.maxActiveRuns ?? 1) || (opts.maxActiveRuns ?? 1) < 1)
+            throw new Error('maxActiveRuns 必须是正整数');
+        this.store = opts.store ?? new RunStore();
+    }
+    start(input) {
+        return this.operation(() => this.startRun(input));
+    }
+    async startRun(input) {
+        if (this.opts.prepareProjectProcess === undefined)
+            throw new Error('项目命令没有可用的写入边界；请由宿主提供进程沙箱后开始比较');
+        const task = input.task;
+        if (task.trim() === '')
+            throw new Error('任务描述为空');
+        if (input.tokenBudget !== undefined) {
+            if (!validTokenBudget(input.tokenBudget))
+                throw new Error('每版 token 阈值无效');
+            if (this.opts.runner.isolation !== 'own-root')
+                throw new Error('当前宿主不支持用量控制，请关闭每版 token 阈值后重试。');
+        }
+        if (input.windowsProcessCompat !== undefined && !['auto', 'off'].includes(input.windowsProcessCompat))
+            throw new Error('Windows 进程兼容设置无效');
+        const active = [...this.live.values()].filter((l) => l.record.state === 'running').length;
+        if (active + this.startReservations.size >= (this.opts.maxActiveRuns ?? 1))
+            throw new BusyError('已有一轮比较正在准备或生成，请等它结束或停止后再开始新的一轮');
+        const reservation = {};
+        this.startReservations.add(reservation);
+        try {
+            return await this.prepareStart(input, task, reservation);
+        }
+        finally {
+            this.startReservations.delete(reservation);
+        }
+    }
+    async prepareStart(input, task, reservation) {
+        const { mode, routes, strategies } = candidatePlan(input);
+        const workspace = await resolveWorkspace(input.repo);
+        this.assertOpen();
+        const runId = newRunId();
+        let root;
+        let projectPath;
+        let target;
+        if (workspace.kind === 'repository') {
+            root = workspace.root;
+            projectPath = workspace.projectPath || undefined;
+        }
+        else {
+            root = await createPrivateWorkspace(this.store.workspace(runId));
+            target = { kind: 'folder', ...(workspace.folder ? { folder: workspace.folder } : {}) };
+        }
+        const info = await inspectProject(projectDirectory(root, projectPath));
+        const blind = input.blind !== false;
+        const scratch = this.store.artifacts(runId);
+        await mkdir(scratch, { recursive: true });
+        const head = await headCommit(root);
+        const tree = await snapshotTree(root, scratch, ALWAYS_EXCLUDED);
+        const dirty = head === undefined ? true : tree !== (await treeOf(root, head));
+        const acceptance = await buildAcceptance(root, tree, info, input.checks, input.windowsProcessCompat ?? 'auto', projectPath);
+        const snapshotCommit = await commitTree(root, tree, [head], `agent-compare baseline ${runId}`);
+        const order = strategies.map((_, i) => i);
+        if (blind && input.assignment !== 'fixed') {
+            for (let i = order.length - 1; i > 0; i--) {
+                const j = randomInt(i + 1);
+                [order[i], order[j]] = [order[j], order[i]];
+            }
+        }
+        const mk = (label, i) => ({ label, strategy: strategies[i], route: routes[i], stage: 'queued', timings: {} });
+        const record = {
+            schema: RUN_SCHEMA,
+            coordination: RUN_COORDINATION,
+            producer: { name: 'dsh-agent-compare', version: this.opts.version },
+            runId,
+            createdAt: Date.now(),
+            task,
+            ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+            ...(input.follows === undefined ? {} : { follows: input.follows }),
+            ...(input.conversationContext === undefined ? {} : { conversationContext: input.conversationContext }),
+            ...(input.origin === undefined ? {} : { origin: input.origin }),
+            ...(target === undefined ? {} : { target }),
+            baseline: { repoRoot: root, headCommit: head, snapshotCommit, snapshotTree: tree, dirty, ...(projectPath ? { projectPath } : {}) },
+            acceptance,
+            mode,
+            ...(blind ? {} : { blind: false }),
+            isolation: this.opts.runner.isolation,
+            budget: { generationMs: input.generationMs ?? this.opts.generationMs ?? DEFAULT_GENERATION_MS, ...(input.tokenBudget === undefined ? {} : { tokenBudget: input.tokenBudget }) },
+            state: 'running',
+            candidates: order.map((source, i) => mk(CANDIDATE_LABELS[i], source)),
+            rev: 0,
+            updatedAt: Date.now(),
+        };
+        const lr = { record, hostContext: input.hostContext, controller: new AbortController(), perCandidate: new Map(), previews: new Map(), done: Promise.resolve() };
+        this.assertOpen();
+        if (this.live.has(runId))
+            throw new StaleRecordError(runId);
+        await this.ensureOwnership(runId, 'start');
+        this.startReservations.delete(reservation);
+        this.live.set(runId, lr);
+        try {
+            this.assertOpen();
+            await this.persist(record);
+            this.assertOpen();
+            await pinRef(root, `refs/agent-compare/${runId}/base`, snapshotCommit);
+            this.assertOpen();
+            lr.done = this.drive(lr).catch(() => { });
+            return record;
+        }
+        catch (error) {
+            if (this.live.get(runId) === lr)
+                this.live.delete(runId);
+            if (record.rev > 0) {
+                record.state = 'interrupted';
+                for (const c of record.candidates) {
+                    c.stage = 'interrupted';
+                    c.error = { stage: 'preparing', message: `比较未启动：${String(error.message ?? error).slice(0, 1500)}` };
+                }
+                await this.serial(runId, () => this.store.save(record)).catch(() => { });
+            }
+            await this.releaseOwnership(runId);
+            throw error;
+        }
+    }
+    async wait(runId) {
+        await this.live.get(runId)?.done;
+        return this.get(runId);
+    }
+    async get(runId) {
+        return this.live.get(runId)?.record ?? this.store.load(runId);
+    }
+    async readTrace(runId, label) {
+        if (!isRunId(runId))
+            return undefined;
+        return readTrace(traceFile(this.store.artifacts(runId), label));
+    }
+    async observe(runId) {
+        const r = await this.get(runId);
+        if (!r || this.closing)
+            return r;
+        const pending = this.owners.get(runId);
+        if (pending) {
+            try {
+                await pending;
+                const lr = this.live.get(runId);
+                if (lr && [...lr.previews.values()].some(preview => !preview.running)) {
+                    return await this.operation(() => this.serial(runId, async () => {
+                        if (this.live.get(runId) === lr)
+                            await this.forgetExitedPreviews(lr);
+                        return this.get(runId);
+                    }), runId);
+                }
+                return this.get(runId);
+            }
+            catch (error) {
+                if (error instanceof BusyError)
+                    return this.get(runId);
+                throw error;
+            }
+        }
+        if (r.coordination !== RUN_COORDINATION || !needsRecovery(r))
+            return r;
+        try {
+            return await this.operation(() => this.get(runId), runId);
+        }
+        catch (error) {
+            if (error instanceof BusyError)
+                return this.get(runId);
+            throw error;
+        }
+    }
+    serial(runId, fn) {
+        const prev = this.queues.get(runId) ?? Promise.resolve();
+        const next = prev.then(fn, fn);
+        this.queues.set(runId, next.catch(() => { }));
+        return next;
+    }
+    persist(record) {
+        return this.serial(record.runId, async () => {
+            record.coordination = RUN_COORDINATION;
+            await this.store.save(record);
+            this.opts.onUpdate?.(record);
+        });
+    }
+    async drive(lr) {
+        const record = lr.record;
+        const preparation = record.candidates.map(() => {
+            let complete;
+            const ready = new Promise(resolve => { complete = resolve; });
+            return { complete, ready };
+        });
+        const allPrepared = Promise.all(preparation.map(p => p.ready)).then(() => { });
+        const settled = await Promise.allSettled(record.candidates.map(async (c, i) => {
+            try {
+                await this.driveCandidate(lr, c, preparation[i].complete, allPrepared);
+            }
+            catch (error) {
+                lr.controller.abort(error);
+                throw error;
+            }
+        }));
+        if (lr.warm) {
+            const warm = lr.warm;
+            delete lr.warm;
+            warm.stop();
+            await warm.ready;
+            await removeTree(warm.dir).catch(() => { });
+        }
+        await this.closeSharedBrowser(lr, true);
+        if (settled.some(result => result.status === 'rejected')) {
+            record.state = 'interrupted';
+        }
+        else if (record.state === 'running') {
+            record.state = 'judging';
+            record.checksFavoured = favoured(record.candidates);
+        }
+        await this.persist(record);
+    }
+    async startWarmInstall(lr, projectDir, project) {
+        const record = lr.record;
+        if (record.isolation !== 'own-root' || project.packageManager !== 'npm' || project.lockfile !== 'package-lock.json')
+            return;
+        if (!(project.kind === 'vite' || (project.node && (record.acceptance.checks.commands.length > 0 || project.scripts.dev !== undefined || project.scripts.start !== undefined))))
+            return;
+        const able = await warmable(projectDir);
+        if (!able.ok)
+            return;
+        const dir = this.store.warmDeps(record.runId);
+        await removeTree(dir);
+        const plan = await stageManifests(projectDir, dir, able.tarballs);
+        const stopper = new AbortController();
+        const signal = AbortSignal.any([lr.controller.signal, stopper.signal, this.lifetime.signal]);
+        const prepare = request => prepareProjectProcess({ ...request, windowsProcessCompat: record.acceptance.runtime.windowsProcessCompat ?? 'auto' }, this.opts.prepareProjectProcess);
+        const ready = runProjectProcess(installArgv(project).argv, { cwd: dir, timeoutMs: 600_000, signal, env: { CI: '1' } }, prepare)
+            .then(r => r.code === 0 && !r.aborted && !r.timedOut && existsSync(path.join(dir, 'node_modules')), () => false);
+        lr.warm = { dir, manifests: plan.manifests, tarballs: able.tarballs, ready, stop: () => stopper.abort() };
+    }
+    async useWarmInstall(warm, projectDir) {
+        if (!warm)
+            return undefined;
+        const t0 = Date.now();
+        if (!sameManifests(warm.manifests, await manifestDigests(projectDir, warm.tarballs)))
+            return undefined;
+        if (!(await warm.ready))
+            return undefined;
+        const target = path.join(projectDir, 'node_modules');
+        try {
+            await removeTree(target);
+            await copyTree(path.join(warm.dir, 'node_modules'), target);
+            return Date.now() - t0;
+        }
+        catch {
+            await removeTree(target).catch(() => { });
+            return undefined;
+        }
+    }
+    async driveCandidate(lr, c, prepared, allPrepared) {
+        const record = lr.record;
+        const ctl = new AbortController();
+        lr.perCandidate.set(c.label, ctl);
+        const signal = AbortSignal.any([lr.controller.signal, ctl.signal]);
+        const enter = async (stage) => {
+            const now = Date.now();
+            for (const t of Object.values(c.timings))
+                if (t && t.endedAt === undefined)
+                    t.endedAt = now;
+            if (c.stage !== 'stopping')
+                c.stage = stage;
+            c.timings[stage] = { startedAt: now };
+            await this.persist(record);
+        };
+        const repo = record.baseline.repoRoot;
+        try {
+            await enter('preparing');
+            const dir = record.isolation === 'own-root'
+                ? path.join(this.store.copies(record.runId), c.label)
+                : path.join(await ensureWorktreePool(repo), `ac-${record.runId}-${c.label}`);
+            c.dir = dir;
+            c.ownerToken = randomBytes(12).toString('hex');
+            await this.persist(record);
+            await addOwnedWorktree(repo, dir, record.baseline.snapshotCommit, { runId: record.runId, label: c.label, token: c.ownerToken });
+            const project = await inspectProject(projectDirectory(dir, record.baseline.projectPath));
+            if (project.kind === 'vite' && (project.packageManagerVersion || project.packageManager !== 'npm')) {
+                try {
+                    const version = await runProjectProcess([project.packageManager, '--version'], { cwd: dir, timeoutMs: 30_000, signal, env: { CI: '1' } }, request => prepareProjectProcess({ ...request, windowsProcessCompat: record.acceptance.runtime.windowsProcessCompat ?? 'auto' }, this.opts.prepareProjectProcess));
+                    signal.throwIfAborted();
+                    const issue = managerVersionIssue(project, version.code === 0 && !version.truncated ? version.stdout.trim() : undefined);
+                    if (issue)
+                        throw new StageFailure('preparing', issue);
+                }
+                catch (error) {
+                    if (!signal.aborted)
+                        lr.managerFailure = error.message;
+                    throw error;
+                }
+            }
+            if (!lr.warmStarted) {
+                lr.warmStarted = true;
+                await this.startWarmInstall(lr, projectDirectory(dir, record.baseline.projectPath), project).catch(() => { });
+            }
+            prepared();
+            await allPrepared;
+            signal.throwIfAborted();
+            if (lr.managerFailure)
+                throw new StageFailure('preparing', lr.managerFailure);
+            await enter('generating');
+            signal.throwIfAborted();
+            const budget = AbortSignal.timeout(record.budget.generationMs);
+            const limit = record.budget.tokenBudget;
+            const met = new AbortController();
+            const generationSignal = AbortSignal.any([signal, budget, met.signal]);
+            let lastSave = 0;
+            let warned = false;
+            const observeUsage = (total) => {
+                if (limit === undefined || generationSignal.aborted || c.stage !== 'generating')
+                    return;
+                const progress = c.progress ?? { steps: 0, lastActivityAt: Date.now() };
+                if (total === undefined || !Number.isSafeInteger(total) || total < 0) {
+                    if (progress.incompleteUsage)
+                        return;
+                    c.progress = { ...progress, incompleteUsage: true };
+                    delete c.progress.tokens;
+                    lastSave = Date.now();
+                    void this.persist(record).catch(() => { });
+                    return;
+                }
+                const crossedWarn = !warned && total >= limit * 0.8;
+                const crossedLimit = total >= limit;
+                c.progress = { ...progress, tokens: total };
+                delete c.progress.incompleteUsage;
+                if (crossedWarn || crossedLimit)
+                    warned = true;
+                if (crossedLimit) {
+                    c.generation = { ended: 'token-budget' };
+                    met.abort();
+                }
+                if (crossedWarn || crossedLimit || Date.now() - lastSave > 3000) {
+                    lastSave = Date.now();
+                    void this.persist(record).catch(() => { });
+                }
+            };
+            const traceTarget = traceFile(this.store.artifacts(record.runId), c.label);
+            let traceWrites = Promise.resolve();
+            const saveTrace = (trace) => { traceWrites = traceWrites.then(() => writeTrace(traceTarget, trace)).catch(() => { }); };
+            const result = await this.opts.runner.run({
+                label: c.label,
+                cwd: dir,
+                prompt: candidatePrompt(record.task, c.strategy, record.isolation, record.conversationContext?.text, record.target ? { kind: 'folder' } : { kind: 'repository', ...(record.baseline.projectPath ? { projectPath: record.baseline.projectPath } : {}), answers: nothingToRun(record) }, { candidates: record.candidates.length, blind: record.blind !== false }),
+                route: c.route,
+                signal: generationSignal,
+                ...(limit === undefined ? {} : { onUsage: observeUsage }),
+                hostContext: lr.hostContext,
+                onProgress: (p) => {
+                    if (c.stage !== 'generating' || generationSignal.aborted)
+                        return;
+                    c.progress = {
+                        steps: p.steps, lastActivityAt: Date.now(),
+                        ...(c.progress?.incompleteUsage && p.tokens === undefined ? { incompleteUsage: true } : {}),
+                        ...(p.lastAction === undefined ? {} : { lastAction: p.lastAction.slice(0, 160) }),
+                        ...(p.tokens === undefined ? {} : { tokens: p.tokens }),
+                    };
+                    if (p.trace)
+                        saveTrace(p.trace);
+                    if (Date.now() - lastSave > 3000) {
+                        lastSave = Date.now();
+                        void this.persist(record).catch(() => { });
+                    }
+                },
+            });
+            const stoppedByTime = budget.aborted;
+            c.stopReason = result.stopReason;
+            c.usage = result.usage;
+            if (result.childId !== undefined)
+                c.childId = result.childId;
+            if (result.actualRoute !== undefined)
+                c.actualRoute = result.actualRoute;
+            if (result.summary !== undefined)
+                c.summary = boundSummary(result.summary);
+            if (result.outsideWrites?.length) {
+                c.outsideWrites = result.outsideWrites.slice(0, 50);
+                for (const other of record.candidates)
+                    if (other !== c && other.verdict !== undefined)
+                        other.verdict = verdictOf(other, record.acceptance, record.candidates);
+            }
+            if (result.trace)
+                saveTrace(result.trace);
+            await traceWrites;
+            await this.noteOutsideChanges(record);
+            signal.throwIfAborted();
+            c.generation = met.signal.aborted ? { ended: 'token-budget' } : stoppedByTime
+                ? { ended: 'budget' }
+                : result.stopReason === 'completed' ? { ended: 'completed' } : { ended: 'agent-stopped', stopReason: result.stopReason };
+            const providerDetail = stoppedByTime || met.signal.aborted
+                ? undefined
+                : result.failureDetail ?? (result.failure !== undefined ? { message: result.failure, raw: result.failure } : undefined);
+            await this.sealAndVerify(lr, c, signal, enter, stoppedByTime || met.signal.aborted ? undefined : result.failure, providerDetail);
+        }
+        catch (error) {
+            const stage = c.stage === 'stopping' ? Object.entries(c.timings).find(([, t]) => t?.endedAt === undefined)?.[0] ?? 'queued' : c.stage;
+            if (signal.aborted) {
+                c.stage = 'cancelled';
+            }
+            else {
+                c.stage = 'failed';
+                const targetStage = error instanceof StageFailure ? error.stage : stage;
+                const message = String(error.message ?? error).slice(0, 2000);
+                c.error = { stage: targetStage, message };
+                c.failure = error instanceof StageFailure && error.failure
+                    ? error.failure
+                    : classifyCandidateFailure({
+                        stage: targetStage,
+                        message,
+                        ...(targetStage === 'generating' && c.generation?.ended ? { generationEnded: c.generation.ended } : {}),
+                        ...(targetStage === 'generating' && c.generation?.ended === 'budget' ? { timeoutMinutes: Math.round(record.budget.generationMs / 60_000) } : {}),
+                        ...(c.install?.failure && targetStage === 'installing' ? { installFailure: c.install.failure } : {}),
+                    });
+            }
+            if (error instanceof ProcessStopError) {
+                c.stopUnconfirmed = true;
+                c.error = { stage, message: error.message };
+                c.failure = classifyCandidateFailure({ stage, message: error.message });
+            }
+            for (const t of Object.values(c.timings))
+                if (t && t.endedAt === undefined)
+                    t.endedAt = Date.now();
+            await this.stopPreview(lr, c.label);
+            delete c.preview;
+            await this.persist(record);
+        }
+        finally {
+            prepared();
+        }
+    }
+    async sealAndVerify(lr, c, signal, enter, failure, failureDetail) {
+        const record = lr.record;
+        const repo = record.baseline.repoRoot;
+        const dir = c.dir;
+        await enter('sealing');
+        if (!c.ownerToken)
+            throw new StageFailure('sealing', '候选缺少副本归属凭据，拒绝封存');
+        const copy = { repo, owner: { runId: record.runId, label: c.label, token: c.ownerToken }, yarnModern: record.acceptance.runtime.yarnModern };
+        const change = await captureChange(dir, record.baseline.snapshotCommit, `agent-compare candidate ${record.runId}/${c.label}`, copy);
+        const answer = change.touched.length === 0 && (c.summary ?? '').trim() !== '' && c.generation?.ended !== 'token-budget'
+            && (nothingToRun(record) || c.generation?.ended === 'completed');
+        if (change.touched.length === 0 && !answer) {
+            if (failure !== undefined || failureDetail !== undefined) {
+                const detail = failureDetail ?? { message: failure, raw: failure };
+                const fact = classifyProviderFailure(detail);
+                const shown = detail.raw ?? [detail.code, detail.message].filter(Boolean).join(' · ');
+                throw new StageFailure('generating', `${MODEL_FAILURE}\n模型服务返回：${shown}`, fact);
+            }
+            const why = (c.summary ?? '').replace(/```[\s\S]*?```/g, '').trim().slice(0, 600);
+            if (c.generation?.ended === 'token-budget') {
+                throw new StageFailure('generating', EMPTY_TOKEN_STOP, classifyCandidateFailure({ stage: 'generating', message: EMPTY_TOKEN_STOP, kind: 'token-budget', generationEnded: 'token-budget' }));
+            }
+            const timeoutMinutes = Math.round(record.budget.generationMs / 60_000);
+            const ended = c.generation?.ended === 'budget'
+                ? `超出生成时间预算（${timeoutMinutes} 分钟）时还没有改动任何文件。`
+                : c.generation?.ended === 'agent-stopped' ? `Agent 没有正常结束（${c.generation.stopReason}），也没有改动任何文件。` : 'Agent 没有改动任何文件。';
+            const msg = `${ended}${why ? `\nAgent 的说明：${why}` : ''}`;
+            const fact = c.generation?.ended === 'budget'
+                ? classifyCandidateFailure({ stage: 'sealing', message: msg, kind: 'timeout', generationEnded: 'budget', timeoutMinutes })
+                : classifyCandidateFailure({ stage: 'sealing', message: msg, kind: 'no-changes' });
+            throw new StageFailure('sealing', msg, fact);
+        }
+        const artifacts = this.store.artifacts(record.runId);
+        c.patchFile = path.join(artifacts, `${c.label}.patch`);
+        c.patchSha256 = await writePatch(c.patchFile, change.patch);
+        c.patchStats = change.stats;
+        c.touchedFiles = change.touched;
+        c.candidateCommit = change.commit;
+        c.candidateTree = change.tree;
+        if (answer)
+            c.result = 'answer';
+        await pinRef(repo, `refs/agent-compare/${record.runId}/${c.label}`, change.commit);
+        await this.verifyCandidate(lr, c, signal, enter);
+    }
+    async verifyCandidate(lr, c, signal, enter) {
+        const record = lr.record, repo = record.baseline.repoRoot, dir = c.dir;
+        if (!c.ownerToken || !c.candidateTree)
+            throw new StageFailure('installing', '缺少封存内容或副本归属，不能重新验收');
+        const copy = { repo, owner: { runId: record.runId, label: c.label, token: c.ownerToken }, yarnModern: record.acceptance.runtime.yarnModern };
+        const artifacts = this.store.artifacts(record.runId);
+        const acc = await acceptanceChanges(repo, record.acceptance, record.baseline.snapshotTree, c.candidateTree, record.baseline.projectPath);
+        c.acceptanceTouched = acc.touched;
+        c.dependencyChange = acc.dependencyChange;
+        const v = await this.verifyCopy(record.acceptance, dir, copy, c.candidateTree, path.join(artifacts, c.label), signal, enter, async (evidence) => {
+            Object.assign(c, evidence);
+            await this.persist(record);
+        }, { projectPath: record.baseline.projectPath, answerOnly: c.result === 'answer', warm: lr.warm, sharedBrowser: (force) => this.sharedBrowser(lr, force) });
+        if (v.preview)
+            lr.previews.set(c.label, v.preview.handle);
+        if (v.install)
+            c.install = v.install;
+        if (v.execution)
+            c.execution = v.execution;
+        if (v.result)
+            c.result = v.result;
+        else
+            delete c.result;
+        if (v.previewNote)
+            c.previewNote = v.previewNote;
+        else
+            delete c.previewNote;
+        c.checks = v.checks;
+        c.checkedTree = v.checkedTree;
+        c.drift = v.drift;
+        if (v.preview)
+            c.preview = v.preview.info;
+        if (v.screenshot)
+            c.screenshot = v.screenshot;
+        if (v.mobileScreenshot)
+            c.mobileScreenshot = v.mobileScreenshot;
+        c.verdict = verdictOf(c, record.acceptance, record.candidates);
+        signal.throwIfAborted();
+        await enter('ready');
+    }
+    retryVerification(runId, label) {
+        return this.operation(() => this.serial(runId, () => this.retryRunVerification(runId, label)), runId);
+    }
+    async retryRunVerification(runId, label) {
+        const current = await this.fresh(runId), previous = current.candidates.find(c => c.label === label);
+        if (previous?.install?.failure?.kind === 'lockfile')
+            throw new Error('封存的依赖声明与锁文件不一致；请修正后开始新的比较，当前候选与记录仍保留');
+        if (!previous || !canRetryVerification(current, previous))
+            throw new Error('现在不能重新验收：需要保留完整封存内容的失败、中断或已停止候选，且尚未选择或清理');
+        const active = [...this.live.values()].filter(lr => lr.record.state === 'running').length;
+        if (active + this.startReservations.size >= (this.opts.maxActiveRuns ?? 1))
+            throw new BusyError('已有比较正在运行，请等它结束或停止后再重新验收');
+        const reservation = {};
+        this.startReservations.add(reservation);
+        try {
+            const copy = { repo: current.baseline.repoRoot, owner: { runId, label, token: previous.ownerToken }, yarnModern: current.acceptance.runtime.yarnModern };
+            if ((await ownedCopyTree(previous.dir, copy, previous.candidateTree)) !== previous.candidateTree)
+                throw new Error('候选副本已变化，不能用原封存内容重新验收；已保留现有文件与补丁');
+            if ((await treeOf(current.baseline.repoRoot, previous.candidateCommit)) !== previous.candidateTree
+                || (await readPatchSha(previous.patchFile)) !== previous.patchSha256)
+                throw new Error('封存提交或补丁与记录不一致，已停止重新验收');
+            this.assertOpen();
+            const record = structuredClone(current), c = record.candidates.find(c => c.label === label);
+            const durationMs = verificationDuration(c);
+            (c.verificationHistory ??= []).push({ recordedAt: Date.now(), ...(durationMs === undefined ? {} : { durationMs }), ...(c.install ? { install: c.install } : {}), ...(c.checks ? { checks: c.checks } : {}), ...(c.error ? { error: c.error } : {}) });
+            for (const stage of ['installing', 'verifying', 'previewing', 'ready'])
+                delete c.timings[stage];
+            delete c.install;
+            delete c.checks;
+            delete c.checkedTree;
+            delete c.drift;
+            delete c.preview;
+            delete c.screenshot;
+            delete c.mobileScreenshot;
+            delete c.verdict;
+            delete c.execution;
+            delete c.error;
+            delete c.failure;
+            delete c.previewNote;
+            if (c.result !== 'answer')
+                delete c.result;
+            c.stage = 'installing';
+            c.timings.installing = { startedAt: Date.now() };
+            record.state = 'running';
+            delete record.checksFavoured;
+            await this.store.save(record);
+            const old = this.live.get(runId), ctl = new AbortController();
+            const lr = { record, hostContext: old?.hostContext, controller: new AbortController(), perCandidate: new Map([[label, ctl]]), previews: old?.previews ?? new Map(), done: Promise.resolve() };
+            const signal = AbortSignal.any([this.lifetime.signal, lr.controller.signal, ctl.signal]);
+            this.live.set(runId, lr);
+            const enter = async (stage) => {
+                if (c.stage === stage) {
+                    await this.persist(record);
+                    return;
+                }
+                const prior = c.timings[c.stage];
+                if (prior && prior.endedAt === undefined)
+                    prior.endedAt = Date.now();
+                c.stage = stage;
+                c.timings[stage] = { startedAt: Date.now() };
+                await this.persist(record);
+            };
+            lr.done = Promise.resolve().then(async () => {
+                try {
+                    await this.verifyCandidate(lr, c, signal, enter);
+                }
+                catch (error) {
+                    const stage = error instanceof StageFailure ? error.stage : c.stage === 'stopping'
+                        ? Object.entries(c.timings).find(([, timing]) => timing?.endedAt === undefined)?.[0] ?? 'installing' : c.stage;
+                    c.stage = signal.aborted ? 'cancelled' : 'failed';
+                    const retryMsg = signal.aborted && !(error instanceof ProcessStopError) ? '重新验收已停止；封存内容仍保留' : String(error.message ?? error).slice(0, 2000);
+                    c.error = { stage, message: retryMsg };
+                    if (!signal.aborted) {
+                        c.failure = error instanceof StageFailure && error.failure
+                            ? error.failure
+                            : classifyCandidateFailure({ stage, message: retryMsg, ...(c.install?.failure && stage === 'installing' ? { installFailure: c.install.failure } : {}) });
+                    }
+                    if (error instanceof ProcessStopError)
+                        c.stopUnconfirmed = true;
+                    for (const timing of Object.values(c.timings))
+                        if (timing && timing.endedAt === undefined)
+                            timing.endedAt = Date.now();
+                    await this.stopPreview(lr, label);
+                    delete c.preview;
+                }
+                finally {
+                    await this.closeSharedBrowser(lr);
+                    record.state = 'judging';
+                    record.checksFavoured = favoured(record.candidates);
+                    await this.persist(record);
+                }
+            }).catch(() => { });
+            return record;
+        }
+        finally {
+            this.startReservations.delete(reservation);
+        }
+    }
+    salvage(runId, label) {
+        return this.operation(() => this.salvageRun(runId, label), runId);
+    }
+    async salvageRun(runId, label) {
+        if (this.live.get(runId)?.record.state === 'running')
+            throw new BusyError('这次比较还在进行中');
+        const r = await this.mustLoad(runId);
+        if (r.state !== 'judging' && r.state !== 'interrupted')
+            throw new Error(`现在不能验收（${r.state}）`);
+        const c = r.candidates.find((x) => x.label === label);
+        if (c === undefined || !canSalvage(r, c))
+            throw new Error('只有在生成阶段中止或封存失败、已确认停止且副本可能有改动时才能验收');
+        const lr = this.live.get(runId) ?? { record: r, hostContext: undefined, controller: new AbortController(), perCandidate: new Map(), previews: new Map(), done: Promise.resolve() };
+        this.live.set(runId, lr);
+        const record = lr.record;
+        const cand = record.candidates.find((x) => x.label === label);
+        const ctl = new AbortController();
+        lr.perCandidate.set(label, ctl);
+        const signal = AbortSignal.any([this.lifetime.signal, lr.controller.signal, ctl.signal]);
+        const enter = async (stage) => {
+            const now = Date.now();
+            for (const t of Object.values(cand.timings))
+                if (t && t.endedAt === undefined)
+                    t.endedAt = now;
+            cand.stage = stage;
+            cand.timings[stage] = { startedAt: now };
+            await this.persist(record);
+        };
+        const failedWhy = cand.error?.message;
+        delete cand.error;
+        delete cand.failure;
+        cand.generation ??= { ended: /预算/.test(failedWhy ?? '') ? 'budget' : 'agent-stopped', ...(cand.stopReason ? { stopReason: cand.stopReason } : {}) };
+        if (record.state === 'interrupted')
+            record.state = 'judging';
+        await enter('sealing');
+        lr.sharedBrowserUsers = (lr.sharedBrowserUsers ?? 0) + 1;
+        lr.done = (async () => {
+            try {
+                await this.sealAndVerify(lr, cand, signal, enter);
+            }
+            catch (error) {
+                const failedStage = cand.stage;
+                cand.stage = signal.aborted ? 'cancelled' : 'failed';
+                if (!signal.aborted) {
+                    const salvageMsg = String(error.message ?? error).slice(0, 2000);
+                    const salvageStage = error instanceof StageFailure ? error.stage : failedStage;
+                    cand.error = { stage: salvageStage, message: salvageMsg };
+                    cand.failure = error instanceof StageFailure && error.failure
+                        ? error.failure
+                        : classifyCandidateFailure({ stage: salvageStage, message: salvageMsg, ...(cand.install?.failure && salvageStage === 'installing' ? { installFailure: cand.install.failure } : {}) });
+                }
+                if (error instanceof ProcessStopError) {
+                    cand.stopUnconfirmed = true;
+                    cand.error = { stage: failedStage, message: error.message };
+                    cand.failure = classifyCandidateFailure({ stage: failedStage, message: error.message });
+                }
+                for (const t of Object.values(cand.timings))
+                    if (t && t.endedAt === undefined)
+                        t.endedAt = Date.now();
+                await this.stopPreview(lr, label);
+                delete cand.preview;
+            }
+            lr.sharedBrowserUsers = Math.max(0, (lr.sharedBrowserUsers ?? 1) - 1);
+            await this.closeSharedBrowser(lr);
+            record.checksFavoured = favoured(record.candidates);
+            await this.persist(record);
+        })().catch(() => { });
+        return record;
+    }
+    async verifyCopy(acceptance, dir, copy, sealedTree, shotBase, signal, enter, onEvidence, scope = {}) {
+        const checkedTree = await ownedCopyTree(dir, copy, sealedTree);
+        if (checkedTree !== sealedTree)
+            throw new StageFailure('sealing', '副本内容与封存的版本不一致，拒绝验收');
+        const driftOf = async () => changedPaths(copy.repo, sealedTree, await ownedCopyTree(dir, copy, sealedTree));
+        if (scope.answerOnly)
+            return { checks: [], checkedTree, drift: await driftOf(), result: 'answer' };
+        const projectDir = projectDirectory(dir, scope.projectPath);
+        const project = await profileProject(projectDir);
+        const usable = project.info.kind === 'vite' || project.info.node === true;
+        const sharedCommands = acceptance.checks.commands.length > 0;
+        if (!usable || !(sharedCommands || project.profile === 'vite' || project.profile === 'node-web')) {
+            return this.serveFiles(acceptance, projectDir, dir, project, shotBase, signal, driftOf, checkedTree, enter, project.note, scope.sharedBrowser);
+        }
+        return this.verifyNodeCopy(acceptance, dir, projectDir, copy, project, shotBase, signal, driftOf, checkedTree, enter, onEvidence, scope.warm, scope.sharedBrowser);
+    }
+    async serveFiles(acceptance, projectDir, dir, project, shotBase, signal, driftOf, checkedTree, enter, note, sharedBrowser) {
+        const entry = project.profile === 'files' ? undefined : project.entry ?? await staticEntry(projectDir);
+        if (entry === undefined) {
+            return { checks: [], checkedTree, drift: await driftOf(), result: 'files', ...(note ? { previewNote: note } : {}) };
+        }
+        await enter?.('previewing');
+        let handle;
+        try {
+            handle = await startStaticPreview(projectDir, entry, { timeoutMs: this.opts.previewTimeoutMs ?? 60_000, signal });
+        }
+        catch (error) {
+            if (signal.aborted)
+                throw error;
+            const said = error instanceof PreviewError ? error.log.trim().split('\n').filter(Boolean).at(-1)?.slice(0, 200) : undefined;
+            return { checks: [], checkedTree, drift: await driftOf(), result: 'files', previewNote: `页面服务没有启动：${error.message}${said ? `（${said}）` : ''}` };
+        }
+        const preview = { handle, info: { url: handle.url, port: handle.port, pid: handle.pid, kind: 'static', cwd: projectDir, ...(handle.inProcess ? { inProcess: true } : {}) } };
+        return this.finishPreview(acceptance, [], preview, shotBase, signal, driftOf, checkedTree, note, sharedBrowser);
+    }
+    async verifyNodeCopy(acceptance, dir, projectDir, copy, project, shotBase, signal, driftOf, checkedTree, enter, onEvidence, warm, sharedBrowser) {
+        await enter?.('installing');
+        const info = project.info;
+        const strict = project.profile === 'vite' || acceptance.checks.commands.length > 0;
+        const inProject = path.relative(dir, projectDir).split(path.sep).filter(Boolean).join('/');
+        const written = info.lockfile === undefined ? new Set(LOCKFILES.map(file => inProject ? `${inProject}/${file}` : file)) : new Set();
+        const sealedDriftOf = driftOf;
+        driftOf = async () => (await sealedDriftOf()).filter(file => !written.has(file));
+        const degrade = async (note) => this.serveFiles(acceptance, projectDir, dir, project, shotBase, signal, driftOf, checkedTree, enter, note);
+        let enforcement = 'full';
+        const compatibility = new WindowsCompatObserver();
+        const prepare = async (request) => {
+            const prepared = await prepareProjectProcess({ ...request, windowsProcessCompat: acceptance.runtime.windowsProcessCompat ?? 'auto' }, this.opts.prepareProjectProcess);
+            const observe = compatibility.prepare(prepared.windowsProcessCompat);
+            if (prepared.enforcement === undefined)
+                enforcement = 'unknown';
+            else if (prepared.enforcement === 'partial' && enforcement !== 'unknown')
+                enforcement = 'partial';
+            await onEvidence?.({ execution: { enforcement } });
+            return { ...prepared, observeStderr: chunk => { prepared.observeStderr?.(chunk); observe(chunk); } };
+        };
+        if (copy.yarnModern) {
+            await ownedWorktreeAdmin(copy.repo, dir, copy.owner);
+            for (const file of YARN_RUNTIME_FILES)
+                await rm(path.join(projectDir, file), { force: true });
+        }
+        const inst = installArgv(info);
+        let unavailable;
+        const observed = await runProjectProcess([inst.argv[0], '--version'], { cwd: projectDir, timeoutMs: 10_000, signal, env: { CI: '1' } }, prepare).catch(error => {
+            if (error instanceof ProcessStopError)
+                throw error;
+            unavailable = String(error.message ?? error);
+            return undefined;
+        });
+        signal.throwIfAborted();
+        const reportedVersion = observed?.stdout.trim();
+        const packageManagerVersion = observed?.code === 0 && !observed.truncated && reportedVersion && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(reportedVersion) ? reportedVersion : undefined;
+        if (info.packageManagerVersion || info.packageManager !== 'npm') {
+            const issue = managerVersionIssue(info, packageManagerVersion);
+            if (issue) {
+                const message = issue.replace('；未请求模型。', '；未开始本次依赖安装。') + (unavailable?.includes(COMMAND_MISSING) ? `\n${unavailable}` : '');
+                if (strict)
+                    throw new StageFailure('installing', message, classifyCandidateFailure({ stage: 'installing', message }));
+                return degrade(message);
+            }
+        }
+        const runtime = { hostNode: process.version, platform: `${process.platform}-${process.arch}`, packageManager: inst.argv[0], ...(packageManagerVersion ? { packageManagerVersion } : {}) };
+        const t0 = Date.now();
+        const prewarmedMs = info.packageManager === 'npm' && inst.frozen ? await this.useWarmInstall(warm, projectDir) : undefined;
+        signal.throwIfAborted();
+        const r = prewarmedMs !== undefined
+            ? { code: 0, aborted: false, timedOut: false, stdout: '', stderr: '', truncated: false }
+            : await runProjectProcess(inst.argv, { cwd: projectDir, timeoutMs: 600_000, signal, env: { CI: '1' } }, prepare);
+        const failure = r.code !== 0 || r.aborted || r.timedOut ? installFailure(r) : undefined;
+        const install = { argv: inst.argv, frozen: inst.frozen, durationMs: Date.now() - t0, outcome: r.timedOut ? 'timeout' : r.aborted ? 'cancelled' : r.code === 0 ? 'passed' : 'failed', runtime, ...(failure ? { failure } : {}), ...(prewarmedMs !== undefined ? { prewarmed: true } : {}) };
+        const currentInstall = () => ({ ...install, runtime: { ...runtime, windowsProcessCompat: compatibility.snapshot() } });
+        await onEvidence?.({ install: currentInstall() });
+        signal.throwIfAborted();
+        if (r.code !== 0 || r.timedOut) {
+            const reason = failure;
+            const message = `${reason.summary}。${reason.hint}${inst.frozen ? `\n仍使用锁文件 ${info.lockfile} 冻结安装，不改用非冻结安装。` : ''}${reason.diagnostic ? `\n${reason.diagnostic}` : ''}`;
+            if (strict)
+                throw new StageFailure('installing', message, classifyCandidateFailure({ stage: 'installing', message, installFailure: reason }));
+            return { ...await degrade(`依赖安装失败，没有启动项目服务：${reason.summary}`), install: currentInstall(), execution: { enforcement } };
+        }
+        await enter?.('verifying');
+        const checks = await runCommandChecks(projectDir, acceptance.checks, signal, prepare);
+        await onEvidence?.({ checks, install: currentInstall() });
+        signal.throwIfAborted();
+        const buildOk = checks.find((k) => k.name === 'build')?.outcome === 'passed';
+        await enter?.('previewing');
+        let preview;
+        let previewNote;
+        const timeoutMs = this.opts.previewTimeoutMs ?? 60_000;
+        if (project.profile === 'vite') {
+            try {
+                const kind = buildOk ? 'build' : 'dev';
+                const handle = await startVitePreview(projectDir, { kind, timeoutMs, signal, prepareProjectProcess: prepare });
+                preview = { handle, info: { url: handle.url, port: handle.port, pid: handle.pid, kind, cwd: projectDir, ...(handle.launcher ? { launcher: handle.launcher } : {}) } };
+            }
+            catch (error) {
+                if (error instanceof ProcessStopError)
+                    throw error;
+                if (signal.aborted)
+                    throw error;
+                await onEvidence?.({ install: currentInstall() });
+                const log = error instanceof PreviewError ? `\n${diagnosticText(error.log, 1500)}` : '';
+                throw new StageFailure('previewing', `${error.message}${log}`);
+            }
+        }
+        else if (project.profile === 'node-web') {
+            try {
+                const handle = await startScriptPreview(projectDir, scriptArgv(info, project.script), { timeoutMs, signal, prepareProjectProcess: prepare });
+                preview = { handle, info: { url: handle.url, port: handle.port, pid: handle.pid, kind: 'script', cwd: projectDir } };
+            }
+            catch (error) {
+                if (error instanceof ProcessStopError)
+                    throw error;
+                if (signal.aborted)
+                    throw error;
+                previewNote = `项目的 ${project.script} 脚本没有在预览端口提供页面：${error.message}`;
+            }
+        }
+        if (preview === undefined) {
+            const served = await this.serveFiles(acceptance, projectDir, dir, project, shotBase, signal, driftOf, checkedTree, undefined, previewNote ?? project.note);
+            return { ...served, checks: [...checks, ...served.checks], install: currentInstall(), execution: { enforcement } };
+        }
+        await onEvidence?.({ preview: preview.info });
+        const finished = await this.finishPreview(acceptance, checks, preview, shotBase, signal, driftOf, checkedTree, previewNote, sharedBrowser);
+        return { ...finished, install: currentInstall(), execution: { enforcement } };
+    }
+    async sharedBrowser(lr, forceRelaunch = false) {
+        if (forceRelaunch && lr.sharedBrowserPromise) {
+            const old = await lr.sharedBrowserPromise.catch(() => undefined);
+            delete lr.sharedBrowserPromise;
+            if (old && 'browser' in old) {
+                await Promise.race([old.browser.close().catch(() => { }), new Promise(r => setTimeout(r, 2000))]);
+            }
+        }
+        if (!lr.sharedBrowserPromise) {
+            lr.sharedBrowserPromise = launchBrowser()
+                .then(res => ('error' in res ? res : { browser: res.browser }))
+                .catch(err => ({ error: String(err?.message ?? err) }));
+        }
+        const result = await lr.sharedBrowserPromise;
+        if ('browser' in result && result.browser.isConnected?.() === false) {
+            delete lr.sharedBrowserPromise;
+            return this.sharedBrowser(lr, false);
+        }
+        return result;
+    }
+    async closeSharedBrowser(lr, force = false) {
+        if (!force && (lr.sharedBrowserUsers ?? 0) > 0)
+            return;
+        const pending = lr.sharedBrowserPromise;
+        delete lr.sharedBrowserPromise;
+        if (!pending)
+            return;
+        const result = await pending.catch(() => undefined);
+        if (result && 'browser' in result) {
+            await Promise.race([result.browser.close().catch(() => { }), new Promise(r => setTimeout(r, 5000))]);
+        }
+    }
+    async finishPreview(acceptance, checks, preview, shotBase, signal, driftOf, checkedTree, previewNote, getBrowser) {
+        let screenshot;
+        let mobileScreenshot;
+        try {
+            if (acceptance.checks.browser !== undefined && this.opts.browserChecks !== false) {
+                await mkdir(path.dirname(shotBase), { recursive: true });
+                const check = acceptance.checks.browser;
+                const page = preview.info.kind === 'static' && (check.path ?? '/') === '/'
+                    ? { ...check, path: new URL(preview.info.url).pathname } : check;
+                const resolved = await getBrowser?.();
+                let b;
+                if (resolved && 'error' in resolved) {
+                    b = { name: 'browser', outcome: 'skipped', durationMs: 0, tail: '', reason: resolved.error };
+                }
+                else {
+                    b = await runBrowserCheck(preview.info.url, page, `${shotBase}.png`, resolved?.browser);
+                    if (b.outcome === 'skipped' && /closed|disconnected|Target page, context or browser has been closed/i.test(b.reason ?? '') && getBrowser) {
+                        const retried = await getBrowser(true);
+                        b = 'error' in retried
+                            ? { name: 'browser', outcome: 'skipped', durationMs: 0, tail: '', reason: retried.error }
+                            : await runBrowserCheck(preview.info.url, page, `${shotBase}.png`, retried.browser);
+                    }
+                }
+                checks.push(b);
+                screenshot = b.screenshot;
+                mobileScreenshot = b.mobileScreenshot;
+            }
+            signal.throwIfAborted();
+            const drift = await driftOf();
+            return { checks, checkedTree, drift, preview, ...(screenshot ? { screenshot } : {}), ...(mobileScreenshot ? { mobileScreenshot } : {}), ...(previewNote ? { previewNote } : {}) };
+        }
+        catch (error) {
+            await preview.handle.stop();
+            throw error;
+        }
+    }
+    async noteOutsideChanges(record) {
+        try {
+            const repo = record.baseline.repoRoot;
+            const now = await snapshotTree(repo, this.store.artifacts(record.runId), ALWAYS_EXCLUDED);
+            if (now === record.baseline.snapshotTree)
+                return;
+            const changed = await changedPaths(repo, record.baseline.snapshotTree, now);
+            const merged = new Set([...(record.outsideChanges ?? []), ...changed]);
+            if (merged.size !== (record.outsideChanges?.length ?? 0))
+                record.outsideChanges = [...merged].slice(0, 200);
+        }
+        catch {
+        }
+    }
+    async forgetExitedPreviews(lr) {
+        const exited = [...lr.previews].filter(([, preview]) => !preview.running);
+        const removed = [];
+        for (const [label, preview] of exited) {
+            const candidate = lr.record.candidates.find(value => value.label === label);
+            const info = candidate?.preview;
+            if (!candidate || info?.pid !== preview.pid || info.url !== preview.url)
+                continue;
+            removed.push({ candidate, info });
+            delete candidate.preview;
+        }
+        if (removed.length) {
+            try {
+                await this.save(lr.record);
+            }
+            catch (error) {
+                for (const { candidate, info } of removed)
+                    candidate.preview = info;
+                throw error;
+            }
+        }
+        for (const [label] of exited)
+            lr.previews.delete(label);
+    }
+    async stopPreview(lr, key) {
+        const p = lr?.previews.get(key);
+        if (p) {
+            await p.stop();
+            lr?.previews.delete(key);
+        }
+    }
+    cancel(runId, label) {
+        return this.operation(() => this.cancelRun(runId, label), runId);
+    }
+    async cancelRun(runId, label) {
+        const lr = this.live.get(runId);
+        if (lr === undefined)
+            return this.get(runId);
+        for (const c of lr.record.candidates) {
+            if ((label === undefined || c.label === label) && !SETTLED.has(c.stage))
+                c.stage = 'stopping';
+        }
+        if (label === undefined)
+            lr.controller.abort();
+        else
+            lr.perCandidate.get(label)?.abort();
+        await this.persist(lr.record);
+        return lr.record;
+    }
+    choose(runId, pick, note) {
+        return this.operation(() => this.mutate(runId, (r) => {
+            const revising = r.state === 'revealed' && r.choice !== undefined;
+            if (revising) {
+                if (pick === 'none' || pick === r.choice.pick)
+                    throw new Error(pick === 'none' ? '揭晓后只能改选另一版已完成的结果' : '已经选了这一版');
+                if (r.adoption !== undefined)
+                    throw new Error('这次比较已有采用记录，不能改选');
+            }
+            else if (r.state !== 'judging' && !(r.state === 'interrupted' && pick === 'none'))
+                throw new Error(`现在不能选择（${r.state}）`);
+            if (pick !== 'none' && r.candidates.find((c) => c.label === pick)?.stage !== 'ready')
+                throw new Error(`候选 ${pick} 还没有可体验的结果`);
+            const initialPick = revising ? r.choice.initialPick ?? r.choice.pick : undefined;
+            r.choice = { pick, at: Date.now(), ...(note === undefined ? {} : { note }), ...(initialPick === undefined ? {} : { initialPick }) };
+            r.state = 'revealed';
+            r.revealedAt ??= Date.now();
+        }), runId);
+    }
+    explainChoice(runId, reasons, note, expectedPick) {
+        return this.operation(() => this.mutate(runId, (r) => {
+            if (r.choice === undefined || r.choice.pick === 'none')
+                throw new Error('先选出一版，再说明理由');
+            if (expectedPick !== undefined && r.choice.pick !== expectedPick)
+                throw new ChoiceChangedError();
+            const unique = PICK_REASONS.filter(reason => reasons.includes(reason));
+            const text = (note ?? '').replace(/\s+/g, ' ').trim();
+            if ([...text].length > MAX_PICK_NOTE)
+                throw new Error(`理由补充不能超过 ${MAX_PICK_NOTE} 个字`);
+            const { reasons: _reasons, note: _note, ...rest } = r.choice;
+            r.choice = { ...rest, ...(unique.length ? { reasons: unique } : {}), ...(text ? { note: text } : {}) };
+        }), runId);
+    }
+    reopenPreview(runId, label) {
+        return this.operation(() => this.reopenRunPreview(runId, label), runId);
+    }
+    async reopenRunPreview(runId, label) {
+        const r = await this.mustLoad(runId);
+        return this.serial(runId, async () => {
+            const lr = this.live.get(runId) ?? { record: r, hostContext: undefined, controller: new AbortController(), perCandidate: new Map(), previews: new Map(), done: Promise.resolve() };
+            this.live.set(runId, lr);
+            const c = lr.record.candidates.find((x) => x.label === label);
+            if (c === undefined || c.stage !== 'ready')
+                throw new Error('只有已完成验收的候选可以重新打开预览');
+            await this.forgetExitedPreviews(lr);
+            if (lr.previews.has(label) && c.preview !== undefined)
+                return lr.record;
+            if (c.dir === undefined || !existsSync(c.dir))
+                throw new Error('这个候选的副本已经清理，只能查看截图');
+            if (!c.ownerToken)
+                throw new Error('候选缺少副本归属凭据，拒绝重新打开预览');
+            await ownedWorktreeAdmin(r.baseline.repoRoot, c.dir, { runId: r.runId, label: c.label, token: c.ownerToken });
+            if (c.result !== undefined)
+                throw new Error('这个结果没有可打开的页面');
+            const projectDir = projectDirectory(c.dir, r.baseline.projectPath);
+            const project = await profileProject(projectDir);
+            const timeoutMs = this.opts.previewTimeoutMs ?? 60_000;
+            const prepare = request => prepareProjectProcess({ ...request, windowsProcessCompat: lr.record.acceptance.runtime.windowsProcessCompat ?? 'auto' }, this.opts.prepareProjectProcess);
+            let handle;
+            let kind;
+            if (project.profile === 'vite') {
+                kind = c.checks?.find((k) => k.name === 'build')?.outcome === 'passed' && existsSync(path.join(projectDir, 'dist')) ? 'build' : 'dev';
+                handle = await startVitePreview(projectDir, { kind, timeoutMs, signal: this.lifetime.signal, prepareProjectProcess: prepare });
+            }
+            else if (project.profile === 'node-web' && existsSync(path.join(projectDir, 'node_modules'))) {
+                kind = 'script';
+                handle = await startScriptPreview(projectDir, scriptArgv(project.info, project.script), { timeoutMs, signal: this.lifetime.signal, prepareProjectProcess: prepare });
+            }
+            else {
+                const entry = project.entry ?? await staticEntry(projectDir);
+                if (entry === undefined)
+                    throw new Error('这个结果没有可打开的页面');
+                kind = 'static';
+                handle = await startStaticPreview(projectDir, entry, { timeoutMs, signal: this.lifetime.signal });
+            }
+            lr.previews.set(label, handle);
+            c.preview = { url: handle.url, port: handle.port, pid: handle.pid, kind, cwd: projectDir, ...(handle.launcher ? { launcher: handle.launcher } : {}), ...(handle.inProcess ? { inProcess: true } : {}) };
+            await this.save(lr.record);
+            return lr.record;
+        });
+    }
+    async readResultFile(runId, label, file) {
+        const r = await this.mustLoad(runId);
+        const c = r.candidates.find((x) => x.label === label);
+        if (c?.candidateTree === undefined || !(c.touchedFiles ?? []).includes(file))
+            throw new Error('这一版没有写这个文件');
+        const spec = `${c.candidateTree}:${file}`;
+        const size = Number((await gitTry(r.baseline.repoRoot, ['cat-file', '-s', spec]))?.trim());
+        if (!Number.isSafeInteger(size))
+            return { path: file, size: 0, binary: false, deleted: true, truncated: false };
+        if (size > 4 * 1024 * 1024)
+            return { path: file, size, binary: false, truncated: true };
+        const content = await git(r.baseline.repoRoot, ['cat-file', 'blob', spec]);
+        const binary = content.includes('\u0000') || (content.match(/�/g)?.length ?? 0) > Math.max(8, content.length / 100);
+        return { path: file, size, binary, ...(binary ? {} : { text: content.slice(0, 65_536) }), truncated: !binary && content.length > 65_536 };
+    }
+    adoptPreflight(runId) {
+        return this.operation(() => this.preflightAdoption(runId), runId);
+    }
+    async preflightAdoption(runId) {
+        const r = await this.mustLoad(runId);
+        const c = r.candidates.find((x) => x.label === r.choice?.pick);
+        if (!c?.candidateCommit)
+            return { ok: false, eligible: false, reasons: ['没有选中的候选'] };
+        if (r.target !== undefined)
+            return { ok: false, eligible: c.verdict?.eligible === true, reasons: ['这次比较从非 Git 目录开始，请用「保存到当前目录」把选中的版本存成新文件夹'] };
+        if (c.result === 'answer')
+            return { ok: false, eligible: false, reasons: ['这一版只有回答，没有可以写入的文件；回答已写入主对话'] };
+        const nameStatus = await nameStatusOf(r.baseline.repoRoot, r.baseline.snapshotCommit, c.candidateCommit);
+        const p = await preflight({ baseline: r.baseline, candidateCommit: c.candidateCommit, nameStatus, scratchDir: this.store.artifacts(runId) });
+        const verdict = c.verdict ?? { eligible: false, reasons: ['没有验收结论'], warnings: [] };
+        return p.ok
+            ? { ok: verdict.eligible, eligible: verdict.eligible, reasons: verdict.reasons, targetChanged: p.targetChanged, rehearsal: p.expectedTree !== c.candidateTree }
+            : { ok: false, eligible: verdict.eligible, reasons: verdict.reasons, overlapping: p.overlapping };
+    }
+    adopt(runId, mode = 'worktree') {
+        if (mode === 'folder')
+            return this.operation(() => this.exportPick(runId), runId);
+        const controller = new AbortController();
+        return this.operation(() => this.adoptRun(runId, mode, controller), runId).finally(() => {
+            if (this.adoptionControllers.get(runId)?.controller === controller)
+                this.adoptionControllers.delete(runId);
+        });
+    }
+    async cancelAdoption(runId) {
+        this.assertOpen();
+        const pending = this.adoptionControllers.get(runId);
+        if (!pending || pending.record.state !== 'adopting' || pending.record.adoption?.state !== 'rehearsing') {
+            throw new AdoptError('state', '当前没有可停止的采用预演；文件交接开始后必须等待核验完成。');
+        }
+        pending.controller.abort(new Error('已停止采用预演'));
+        return pending.record;
+    }
+    async adoptRun(runId, mode, controller) {
+        const first = await this.mustLoad(runId);
+        if (first.target !== undefined)
+            throw new AdoptError('state', '这次比较从非 Git 目录开始，请用「保存到当前目录」把选中的版本存成新文件夹');
+        return withRepositoryWrite(first.baseline.repoRoot, () => this.serial(runId, async () => {
+            const r = await this.fresh(runId);
+            if (r.state !== 'revealed')
+                throw new AdoptError('state', `现在不能采用（${r.state}）`);
+            const pick = r.choice?.pick;
+            if (pick === undefined || pick === 'none')
+                throw new AdoptError('state', '没有选中的候选');
+            const c = r.candidates.find((x) => x.label === pick);
+            if (c.stage !== 'ready' || c.candidateCommit === undefined || c.candidateTree === undefined || c.patchFile === undefined || c.patchSha256 === undefined)
+                throw new AdoptError('state', '这个候选没有可采用的结果');
+            if (c.result === 'answer')
+                throw new AdoptError('state', '这一版只有回答，没有可以写入的文件；回答已写入主对话');
+            if (!existsSync(c.patchFile) || (await readPatchSha(c.patchFile)) !== c.patchSha256)
+                throw new AdoptError('integrity', '记录的补丁和验收时的不一致');
+            if ((await treeOf(r.baseline.repoRoot, c.candidateCommit)) !== c.candidateTree)
+                throw new AdoptError('integrity', '候选提交和封存的内容不一致');
+            const repo = r.baseline.repoRoot;
+            const scratch = this.store.artifacts(runId);
+            const nameStatus = await nameStatusOf(repo, r.baseline.snapshotCommit, c.candidateCommit);
+            const touched = nameStatus.map((n) => n.path);
+            if (mode === 'branch') {
+                this.assertOpen();
+                const verified = c.verdict?.eligible === true;
+                const { branch } = await adoptAsBranch({ baseline: r.baseline, candidateCommit: c.candidateCommit, nameStatus, scratchDir: scratch, branch: `agent-compare/${runId}-${pick}`, ...(verified ? {} : { note: 'not verified' }) });
+                r.adoption = { label: pick, mode, state: 'adopted', startedAt: Date.now(), endedAt: Date.now(), branch, message: `已创建分支 ${branch}（含一个提交）；当前 checkout、文件和 index 均未改动${verified ? '' : '。注意：这一版没有通过共同验收'}` };
+                r.state = 'adopted';
+                await this.save(r);
+                return r;
+            }
+            if (c.verdict?.eligible !== true) {
+                throw new AdoptError('ineligible', `这一版没有通过共同验收，不能写入工作区：${(c.verdict?.reasons ?? ['没有验收结论']).join('；')}。可以另存为分支查看。`);
+            }
+            if (r.adoption?.rehearsal?.stopUnconfirmed)
+                throw new AdoptError('state', '先前预演的进程停止状态未知，副本仍保留；请先检查该任务进程');
+            this.adoptionControllers.set(runId, { controller, record: r });
+            const signal = AbortSignal.any([this.lifetime.signal, controller.signal]);
+            r.adoption = { label: pick, mode, state: 'rehearsing', startedAt: Date.now() };
+            r.state = 'adopting';
+            await this.save(r);
+            const blocked = async (message, attention) => {
+                r.adoption.state = 'blocked';
+                r.adoption.endedAt = Date.now();
+                r.adoption.message = `${message}尚未写入任何文件。`;
+                if (r.adoption.writtenPaths !== undefined)
+                    r.adoption.writtenPaths = [];
+                if (attention)
+                    r.adoption.attention = attention;
+                r.state = 'revealed';
+                await this.save(r);
+                return r;
+            };
+            let pf;
+            try {
+                pf = await preflight({ baseline: r.baseline, candidateCommit: c.candidateCommit, nameStatus, scratchDir: scratch });
+            }
+            catch (error) {
+                return blocked(`无法完成采用检查：${error.message}。`);
+            }
+            if (signal.aborted)
+                return blocked(this.closing ? '宿主正在停止，已取消采用。' : '已停止采用预演，候选成果仍保留。');
+            if (!pf.ok)
+                return blocked(`基线之后你改过这些文件，和这一版的改动重叠：${pf.overlapping.slice(0, 10).join('、')}。`, pf.overlapping);
+            if (pf.expectedTree === c.candidateTree) {
+                r.adoption.rehearsal = { reused: true, tree: pf.expectedTree };
+            }
+            else {
+                const rehearsal = await this.rehearse(r, pf.expectedTree, pf.target.head, signal);
+                r.adoption.rehearsal = rehearsal.record;
+                if (signal.aborted)
+                    return blocked(rehearsal.record.stopUnconfirmed
+                        ? '已收到停止预演请求，但进程退出尚未确认；预演副本继续保留，请检查任务进程。'
+                        : this.closing ? '宿主正在停止，已取消采用。' : '已停止采用预演，候选成果仍保留。');
+                if (!rehearsal.ok)
+                    return blocked(`把这一版接到你当前的项目上预演后，验收没有通过：${rehearsal.reasons.join('；')}。`);
+            }
+            const changed = await targetChanges(repo, scratch, pf.target);
+            if (changed.length > 0)
+                return blocked(`预演期间项目发生了变化，请检查后重新采用：${changed.slice(0, 10).join('、')}。`, changed);
+            const preAdopt = await pinPreAdopt(repo, pf.target);
+            await pinRef(repo, `refs/agent-compare/${runId}/pre-adopt`, preAdopt);
+            if (signal.aborted)
+                return blocked(this.closing ? '宿主正在停止，已取消采用。' : '已停止采用预演，候选成果仍保留。');
+            this.adoptionControllers.delete(runId);
+            Object.assign(r.adoption, { state: 'writing', preAdoptCommit: preAdopt, expectedTree: pf.expectedTree, headBefore: pf.target.head, stagedBefore: pf.target.staged, writtenPaths: [], fileTransfer: newFileTransferRef(), transferDirection: 'apply' });
+            await this.save(r);
+            let problem;
+            let attempted = [];
+            let completed = false;
+            try {
+                attempted = await writeCandidate(repo, c.candidateCommit, nameStatus, {
+                    expected: pf.target,
+                    scratchDir: scratch,
+                    transfer: r.adoption.fileTransfer,
+                    beforeWrite: async (paths) => {
+                        r.adoption.writtenPaths = [...paths];
+                        await this.save(r);
+                    },
+                });
+                const chk = await checkWritten(repo, scratch, { expectedTree: pf.expectedTree, candidateCommit: c.candidateCommit, touched, before: pf.target });
+                if (chk.mismatched.length > 0)
+                    problem = `写入后这些文件和验收过的版本不一致：${chk.mismatched.slice(0, 10).join('、')}`;
+                else {
+                    r.adoption.endedAt = Date.now();
+                    const others = [...chk.concurrent, ...(chk.headChanged ? ['HEAD'] : []), ...(chk.stagedChanged ? ['index'] : [])];
+                    if (others.length > 0) {
+                        r.adoption.state = 'needs-attention';
+                        r.adoption.attention = others;
+                        r.adoption.message = `已写入 ${touched.length} 个文件，内容与验收过的一致；但写入期间这些位置也变了，组合结果没有经过预演：${others.slice(0, 10).join('、')}`;
+                    }
+                    else {
+                        r.adoption.state = 'adopted';
+                        r.adoption.message = `已写入 ${touched.length} 个文件，项目现在与${r.adoption.rehearsal?.reused ? '验收过的版本' : '预演通过的版本'}完全一致；未提交，index 和 HEAD 未改动。采用前的原始文件已保留，可从记录撤销`;
+                    }
+                    r.state = 'adopted';
+                    await this.save(r);
+                    completed = true;
+                }
+            }
+            catch (error) {
+                if (error instanceof CandidateWriteError) {
+                    attempted = error.attemptedPaths;
+                    if (attempted.length === 0)
+                        return blocked(`写入前检查已停止采用：${error.message}${error.changedLocations?.length ? `（${error.changedLocations.slice(0, 10).join('、')}）` : ''}。`, error.changedLocations ? [...error.changedLocations] : undefined);
+                    if (error.changedLocations)
+                        r.adoption.attention = [...error.changedLocations];
+                }
+                problem = `写入失败：${error.message}`;
+            }
+            if (completed) {
+                try {
+                    await this.releaseResources(r);
+                }
+                catch (error) {
+                    r.leftovers = [...(r.leftovers ?? []), `资源回收未完成：${error.message}`];
+                }
+                await this.save(r);
+                return r;
+            }
+            r.adoption.writtenPaths = attempted;
+            await this.save(r);
+            const undo = await undoAdoption(repo, scratch, { preAdoptCommit: preAdopt, candidateCommit: c.candidateCommit, touched: attempted, ...(r.adoption.fileTransfer ? { transfer: r.adoption.fileTransfer } : {}) });
+            r.adoption.endedAt = Date.now();
+            if (undo.conflicts.length === 0) {
+                r.adoption.state = 'rolled-back';
+                r.adoption.message = `${problem}。已把本次尝试写入的 ${attempted.length} 个文件恢复到采用前。`;
+                r.state = 'revealed';
+            }
+            else {
+                r.adoption.state = 'needs-recovery';
+                r.adoption.attention = undo.conflicts;
+                r.adoption.message = `${problem}。这些文件无法自动恢复，请检查：${undo.conflicts.slice(0, 10).join('、')}`;
+                r.state = 'recovery';
+            }
+            await this.save(r);
+            return r;
+        }), { busyMessage: '这个仓库正在进行另一项采用或恢复操作，请稍后再试' });
+    }
+    async rehearse(r, tree, head, signal) {
+        const repo = r.baseline.repoRoot;
+        const dir = path.join(this.store.copies(r.runId), 'R');
+        const token = randomBytes(12).toString('hex');
+        const record = { reused: false, tree, dir, ownerToken: token };
+        r.adoption.rehearsal = record;
+        await this.save(r);
+        let pinned = false, created = false;
+        try {
+            signal.throwIfAborted();
+            const commit = await commitTree(repo, tree, [head], `agent-compare rehearsal ${r.runId}`);
+            await pinRef(repo, `refs/agent-compare/${r.runId}/rehearsal`, commit);
+            pinned = true;
+            await addOwnedWorktree(repo, dir, commit, { runId: r.runId, label: 'R', token });
+            created = true;
+            const v = await this.verifyCopy(r.acceptance, dir, { repo, owner: { runId: r.runId, label: 'R', token }, yarnModern: r.acceptance.runtime.yarnModern }, tree, path.join(this.store.artifacts(r.runId), 'R'), signal, undefined, undefined, { projectPath: r.baseline.projectPath });
+            await v.preview?.handle.stop();
+            const reasons = [
+                ...v.checks.filter((k) => k.outcome === 'failed' || k.outcome === 'timeout').map((k) => `${k.name} 未通过${k.reason ? `（${k.reason.slice(0, 120)}）` : ''}`),
+                ...(v.drift.length > 0 ? [`验收过程中多出了文件：${v.drift.slice(0, 5).join('、')}`] : []),
+            ];
+            return { ok: reasons.length === 0, reasons, record: { ...record, checks: v.checks } };
+        }
+        catch (error) {
+            if (error instanceof ProcessStopError)
+                record.stopUnconfirmed = true;
+            return { ok: false, reasons: [error.message.split('\n')[0] ?? '预演失败'], record };
+        }
+        finally {
+            if (!record.stopUnconfirmed) {
+                if (created)
+                    await removeOwnedWorktree(repo, dir, { runId: r.runId, label: 'R', token });
+                if (pinned && (created || !existsSync(dir)))
+                    await dropRefs(repo, `refs/agent-compare/${r.runId}/rehearsal`);
+            }
+        }
+    }
+    async exportPick(runId) {
+        const first = await this.mustLoad(runId);
+        return withRepositoryWrite(first.baseline.repoRoot, () => this.serial(runId, async () => {
+            const r = await this.fresh(runId);
+            if (r.state !== 'revealed')
+                throw new AdoptError('state', `现在不能保存（${r.state}）`);
+            if (r.target === undefined)
+                throw new AdoptError('state', '只有从非 Git 目录开始的比较可以保存到文件夹');
+            if (r.target.folder === undefined)
+                throw new AdoptError('state', '这次比较没有关联的目录；可以在卡片里查看文件内容');
+            const pick = r.choice?.pick;
+            if (pick === undefined || pick === 'none')
+                throw new AdoptError('state', '没有选中的候选');
+            const c = r.candidates.find((x) => x.label === pick);
+            if (c.stage !== 'ready' || c.candidateCommit === undefined || c.candidateTree === undefined)
+                throw new AdoptError('state', '这个候选没有可保存的结果');
+            if (c.result === 'answer')
+                throw new AdoptError('state', '这一版只有回答，没有文件；回答已写入主对话');
+            const repo = r.baseline.repoRoot;
+            if ((await treeOf(repo, c.candidateCommit)) !== c.candidateTree)
+                throw new AdoptError('integrity', '候选提交和封存的内容不一致');
+            if (!existsSync(r.target.folder))
+                throw new AdoptError('state', `目标目录不存在：${r.target.folder}`);
+            const target = freeFolder(r.target.folder, exportFolderName(r.task, r.runId));
+            const startedAt = Date.now();
+            const saved = await exportTree(repo, c.candidateTree, this.store.artifacts(runId), target);
+            r.adoption = {
+                label: c.label, mode: 'folder', state: 'adopted', startedAt, endedAt: Date.now(),
+                exportPath: saved.exportPath, exportDigests: saved.digests, writtenPaths: saved.written,
+                ...(r.adoption?.retainedExports?.length ? { retainedExports: r.adoption.retainedExports } : {}),
+                message: `已保存 ${saved.written.length} 个文件到 ${saved.exportPath}；没有改动目录里原有的文件${saved.skipped.length ? `。${saved.skipped.length} 个链接或特殊条目没有保存：${saved.skipped.slice(0, 5).join('、')}` : ''}`,
+            };
+            r.state = 'adopted';
+            await this.save(r);
+            return r;
+        }));
+    }
+    revert(runId) {
+        return this.operation(() => this.revertRun(runId), runId);
+    }
+    async revertRun(runId) {
+        const first = await this.mustLoad(runId);
+        return withRepositoryWrite(first.baseline.repoRoot, () => this.serial(runId, async () => {
+            const r = await this.fresh(runId);
+            const a = r.adoption;
+            if (r.state === 'adopted' && a?.mode === 'folder' && a.exportPath && a.exportDigests) {
+                const retained = exportUndoDirectory(a.exportPath);
+                (a.retainedExports ??= []).push(retained);
+                await this.save(r);
+                const undo = await removeExport(a.exportPath, a.exportDigests, retained);
+                if (undo.changed.length > 0)
+                    throw new AdoptError('overlap', `保存之后你改过这些文件，为避免丢失，没有撤销：${undo.changed.slice(0, 10).join('、')}`);
+                a.state = 'reverted';
+                a.message = undo.folderRemoved ? `已撤销：删除了保存的 ${undo.removed.length} 个文件和文件夹` : `已撤销：删除了保存的 ${undo.removed.length} 个文件；文件夹里还有其它内容，予以保留`;
+                r.state = 'revealed';
+                await this.save(r);
+                return r;
+            }
+            if (r.state !== 'adopted' || a?.mode !== 'worktree' || a.preAdoptCommit === undefined || a.writtenPaths === undefined)
+                throw new AdoptError('state', '只有写入工作区或保存到文件夹的采用可以撤销');
+            const c = r.candidates.find((x) => x.label === a.label);
+            const repo = r.baseline.repoRoot;
+            const candidateTree = await treeOf(repo, c.candidateCommit);
+            const now = await snapshotTree(repo, this.store.artifacts(runId), ALWAYS_EXCLUDED);
+            const edited = await changedPaths(repo, candidateTree, now, a.writtenPaths);
+            if (edited.length > 0)
+                throw new AdoptError('overlap', `采用之后你改过这些文件，为避免覆盖，没有撤销：${edited.slice(0, 10).join('、')}`);
+            const protectedApply = a.fileTransfer !== undefined && a.transferDirection !== 'undo';
+            if (!protectedApply) {
+                if (a.fileTransfer)
+                    (a.retainedTransfers ??= []).push(a.fileTransfer);
+                a.fileTransfer = newFileTransferRef();
+                a.transferDirection = 'undo';
+                a.transferReturn = 'adopted';
+            }
+            a.state = 'reverting';
+            r.state = 'adopting';
+            await this.save(r);
+            const undo = await undoAdoption(repo, this.store.artifacts(runId), { preAdoptCommit: a.preAdoptCommit, candidateCommit: c.candidateCommit, touched: a.writtenPaths,
+                ...(protectedApply ? { transfer: a.fileTransfer } : { legacyRestore: a.fileTransfer }),
+            });
+            a.state = undo.conflicts.length === 0 ? 'reverted' : 'needs-recovery';
+            a.message = undo.conflicts.length === 0 ? `已撤销：${undo.restored.length} 个文件恢复到采用前的内容` : `部分文件无法恢复：${undo.conflicts.slice(0, 10).join('、')}`;
+            if (undo.conflicts.length > 0)
+                a.attention = undo.conflicts;
+            r.state = undo.conflicts.length === 0 ? 'revealed' : 'recovery';
+            await this.save(r);
+            return r;
+        }), { busyMessage: '这个仓库正在进行另一项采用或恢复操作，请稍后再试' });
+    }
+    recoverAdoption(runId, action) {
+        return this.operation(() => this.recoverRunAdoption(runId, action), runId);
+    }
+    async recoverRunAdoption(runId, action) {
+        const first = await this.mustLoad(runId);
+        return withRepositoryWrite(first.baseline.repoRoot, () => this.serial(runId, async () => {
+            const r = await this.fresh(runId);
+            const a = r.adoption;
+            if (r.state !== 'recovery' || a === undefined)
+                throw new AdoptError('state', '这次比较没有需要恢复的采用');
+            if (action === 'keep') {
+                a.state = 'needs-attention';
+                a.message = '你选择保留当前文件；AgentCompare 没有再改动任何文件';
+                r.state = 'adopted';
+            }
+            else {
+                const c = r.candidates.find((x) => x.label === a.label);
+                if (a.preAdoptCommit === undefined || a.writtenPaths === undefined) {
+                    a.state = 'rolled-back';
+                    a.message = '中断发生在写入之前，没有文件被改动';
+                    r.state = 'revealed';
+                }
+                else {
+                    const inverseRollback = a.fileTransfer !== undefined && a.transferDirection === 'undo';
+                    const legacy = a.fileTransfer === undefined;
+                    if (legacy) {
+                        a.fileTransfer = newFileTransferRef();
+                        a.transferDirection = 'undo';
+                        a.transferReturn = 'recovery';
+                        a.state = 'reverting';
+                        r.state = 'adopting';
+                        await this.save(r);
+                    }
+                    const undo = await undoAdoption(r.baseline.repoRoot, this.store.artifacts(runId), { preAdoptCommit: a.preAdoptCommit, candidateCommit: c.candidateCommit, touched: a.writtenPaths,
+                        ...(legacy ? { legacyRestore: a.fileTransfer } : { transfer: a.fileTransfer }),
+                    });
+                    if (undo.conflicts.length === 0) {
+                        if (inverseRollback && a.transferReturn === 'recovery') {
+                            (a.retainedTransfers ??= []).push(a.fileTransfer);
+                            delete a.fileTransfer;
+                            delete a.transferDirection;
+                            delete a.transferReturn;
+                            a.state = 'needs-recovery';
+                            r.state = 'recovery';
+                            a.message = '已回退上次未完成的恢复，保留该操作开始前的文件；现在可以重新尝试恢复采用';
+                        }
+                        else {
+                            a.state = inverseRollback ? 'adopted' : 'rolled-back';
+                            a.message = inverseRollback ? '已回退未完成的撤销，保留撤销开始前的文件；可以重新审查后再撤销' : `已恢复：${undo.restored.length} 个文件回到采用前的内容`;
+                            r.state = inverseRollback ? 'adopted' : 'revealed';
+                        }
+                        delete a.attention;
+                    }
+                    else {
+                        a.state = 'needs-recovery';
+                        r.state = 'recovery';
+                        a.attention = undo.conflicts;
+                        a.message = `已恢复 ${undo.restored.length} 个文件；另有文件需要处理，当前内容与保留内容均未覆盖：${undo.conflicts.slice(0, 10).join('、')}`;
+                    }
+                }
+            }
+            a.endedAt = Date.now();
+            await this.save(r);
+            return r;
+        }), { busyMessage: '这个仓库正在进行另一项采用或恢复操作，请稍后再试' });
+    }
+    cleanup(runId) {
+        return this.operation(() => this.cleanupRun(runId), runId);
+    }
+    async copyCleanupPlan(runId, signal) {
+        const record = await this.mustLoad(runId);
+        const control = await this.control(record);
+        if (!control.allowed)
+            return { version: 1, runId, rev: record.rev, state: record.state, allowed: false, reasons: [control.reason ?? '当前不可操作这次比较'], resources: [], bytes: 0, token: '' };
+        return planCopyCleanup(record, signal, {}, { copiesRoot: this.store.copies(runId) });
+    }
+    releaseCopies(runId, token) {
+        return this.operation(async () => {
+            const initial = await this.mustLoad(runId);
+            const release = () => this.serial(runId, async () => {
+                const record = await this.fresh(runId);
+                const plan = await planCopyCleanup(record, this.lifetime.signal, { measureDependencies: false }, { copiesRoot: this.store.copies(runId) });
+                if (!plan.allowed)
+                    throw new BusyError(plan.reasons.join('；'));
+                if (!/^[0-9a-f]{64}$/.test(token) || plan.token !== token)
+                    throw new BusyError('比较或副本内容在确认后发生变化，尚未删除副本。请重新查看清单。');
+                if (plan.sourceMissing !== undefined)
+                    await this.releaseOrphanedCopies(record);
+                else
+                    await this.releaseResources(record);
+                if (!record.leftovers?.length)
+                    record.copiesReleasedAt = Date.now();
+                await this.save(record);
+                return record;
+            });
+            if (initial.isolation === 'own-root' && await sourceMissing(initial.baseline.repoRoot).catch(() => false))
+                return release();
+            return withRepositoryWrite(initial.baseline.repoRoot, release, { busyMessage: '仓库正在采用或恢复，请稍后再释放副本' });
+        }, runId);
+    }
+    async releaseOrphanedCopies(r) {
+        const lr = this.live.get(r.runId);
+        const leftovers = [];
+        const copiesRoot = this.store.copies(r.runId);
+        const targets = [...r.candidates.map(c => ({ label: c.label, dir: c.dir, candidate: c })), ...(r.adoption?.rehearsal?.dir ? [{ label: 'R', dir: r.adoption.rehearsal.dir, candidate: undefined }] : [])];
+        for (const target of targets) {
+            const c = target.candidate;
+            if (c !== undefined) {
+                try {
+                    if (lr?.previews.has(c.label))
+                        await this.stopPreview(lr, c.label);
+                    else if (c.preview !== undefined)
+                        await stopOwnedPreview(c.preview);
+                    delete c.preview;
+                }
+                catch (error) {
+                    leftovers.push(`候选 ${c.label} 预览未停止：${error.message}${target.dir ? `；保留副本：${target.dir}` : ''}`);
+                    continue;
+                }
+            }
+            if (target.dir === undefined || !existsSync(target.dir))
+                continue;
+            try {
+                await attestOrphanedCopy(r.baseline.repoRoot, copiesRoot, target.label, target.dir);
+                await rm(target.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+                if (existsSync(target.dir))
+                    leftovers.push(`${target.dir}（删除未完成）`);
+            }
+            catch (error) {
+                leftovers.push(`${target.dir}（${error.message}）`);
+            }
+        }
+        await rmdir(copiesRoot).catch(() => { });
+        if (leftovers.length)
+            r.leftovers = leftovers;
+        else
+            delete r.leftovers;
+    }
+    async cleanupRun(runId) {
+        const lr = this.live.get(runId);
+        if (lr !== undefined) {
+            lr.controller.abort();
+            await lr.done;
+        }
+        const r = await this.get(runId);
+        if (r === undefined)
+            return undefined;
+        return this.serial(runId, async () => {
+            await this.releaseResources(r);
+            if (r.state === 'running' || r.state === 'judging' || r.state === 'revealed' || r.state === 'interrupted') {
+                r.state = 'abandoned';
+                if (!r.leftovers?.length)
+                    await dropRefs(r.baseline.repoRoot, `refs/agent-compare/${runId}/`);
+            }
+            if (!r.leftovers?.length)
+                this.live.delete(runId);
+            await this.store.save(r);
+            return r;
+        });
+    }
+    async releaseResources(r) {
+        const lr = this.live.get(r.runId);
+        const leftovers = [];
+        const repo = r.baseline.repoRoot;
+        for (const c of r.candidates) {
+            if (c.stopUnconfirmed) {
+                leftovers.push(`候选 ${c.label} 的任务进程停止状态未知；保留副本：${c.dir ?? '未记录路径'}。请检查该任务及其子进程后再手动清理。`);
+                continue;
+            }
+            try {
+                if (lr?.previews.has(c.label))
+                    await this.stopPreview(lr, c.label);
+                else if (c.preview !== undefined)
+                    await stopOwnedPreview(c.preview);
+            }
+            catch (error) {
+                const retained = c.dir ?? c.preview?.cwd;
+                leftovers.push(`候选 ${c.label} 预览未停止：${error.message}${retained ? `；保留副本：${retained}` : ''}`);
+                continue;
+            }
+            delete c.preview;
+            if (c.dir !== undefined && c.ownerToken !== undefined) {
+                try {
+                    const res = await removeOwnedWorktree(repo, c.dir, { runId: r.runId, label: c.label, token: c.ownerToken });
+                    if (!res.removed)
+                        leftovers.push(`${c.dir}（${res.reason ?? '删除失败'}）`);
+                }
+                catch (error) {
+                    leftovers.push(`${c.dir}（${error.message}）`);
+                }
+            }
+        }
+        const reh = r.adoption?.rehearsal;
+        if (reh?.stopUnconfirmed)
+            leftovers.push(`预演进程停止状态未知；保留副本：${reh.dir ?? '未记录路径'}。请检查该任务及其子进程后再手动清理。`);
+        else if (reh?.dir !== undefined && reh.ownerToken !== undefined) {
+            const res = await removeOwnedWorktree(repo, reh.dir, { runId: r.runId, label: 'R', token: reh.ownerToken });
+            if (!res.removed)
+                leftovers.push(`${reh.dir}（${res.reason ?? '删除失败'}）`);
+        }
+        await rmdir(this.store.copies(r.runId)).catch(() => { });
+        if (leftovers.length > 0)
+            r.leftovers = leftovers;
+        else
+            delete r.leftovers;
+    }
+    recover() {
+        return this.operation(() => this.recoverRuns());
+    }
+    async recoverRuns() {
+        const touched = [];
+        const warmRoot = path.dirname(this.store.warmDeps('00000000'));
+        for (const entry of existsSync(warmRoot) ? await readdir(warmRoot) : [])
+            if (isRunId(entry) && !this.live.has(entry))
+                await removeTree(path.join(warmRoot, entry)).catch(() => { });
+        for (const summary of await this.store.list()) {
+            if (this.closing)
+                break;
+            const runId = summary.runId;
+            if (this.live.has(runId))
+                continue;
+            let acquired = false;
+            try {
+                await this.withOwnership(runId, () => {
+                    acquired = true;
+                    return this.serial(runId, async () => {
+                        const r = await this.store.load(runId);
+                        if (!r || this.live.has(runId))
+                            return;
+                        if (await this.recoverRecord(r))
+                            touched.push(runId);
+                    });
+                }, 'recover');
+            }
+            catch (error) {
+                if (error instanceof BusyError)
+                    continue;
+                if (acquired)
+                    throw error;
+                try {
+                    this.opts.onRecoveryIssue?.({ runId, message: `无法取得运行归属：${String(error.message).slice(0, 200)}` });
+                }
+                catch { }
+            }
+        }
+        return touched;
+    }
+    async copyUnchanged(r, c) {
+        if (c.dir === undefined || c.ownerToken === undefined || !existsSync(c.dir))
+            return false;
+        const copy = { repo: r.baseline.repoRoot, owner: { runId: r.runId, label: c.label, token: c.ownerToken }, yarnModern: r.acceptance.runtime.yarnModern };
+        const [current, start] = await Promise.all([ownedCopyTree(c.dir, copy), treeOf(r.baseline.repoRoot, r.baseline.snapshotCommit)]);
+        return current === start;
+    }
+    async recoverRecord(r) {
+        let changed = false;
+        for (const c of r.candidates) {
+            if (!SETTLED.has(c.stage)) {
+                const prevStage = c.stage;
+                const untouched = c.stage === 'generating' && await this.copyUnchanged(r, c).catch(() => false);
+                const msg = untouched ? EMPTY_HOST_STOP : '宿主在这一步进行时停止了';
+                const now = Date.now();
+                for (const t of Object.values(c.timings)) {
+                    if (t && t.endedAt === undefined) {
+                        const fallbackEnd = Math.max(t.startedAt, c.progress?.lastActivityAt ?? 0, r.updatedAt ?? 0);
+                        t.endedAt = Math.min(now, fallbackEnd);
+                    }
+                }
+                c.error = { stage: prevStage, message: msg };
+                c.failure = classifyCandidateFailure({ stage: prevStage, message: msg, interrupted: true });
+                c.stage = 'interrupted';
+                changed = true;
+            }
+            if (c.preview !== undefined) {
+                try {
+                    await stopOwnedPreview(c.preview);
+                    delete c.preview;
+                }
+                catch (error) {
+                    const detail = `候选 ${c.label} 预览等待清理：${error.message}`;
+                    r.leftovers = [...new Set([...(r.leftovers ?? []), detail])];
+                }
+                changed = true;
+            }
+        }
+        if (r.state === 'running') {
+            r.state = 'interrupted';
+            changed = true;
+        }
+        if (r.state === 'adopting' && r.adoption) {
+            if (r.adoption.state === 'writing' || r.adoption.state === 'reverting') {
+                r.adoption.state = 'needs-recovery';
+                r.adoption.message = r.adoption.transferDirection === 'undo' ? '撤销过程中宿主停止了。可以回退未完成的撤销，或保留当前文件。' : '文件交接过程中宿主停止了。可以恢复保留的原始内容，或保留当前文件。';
+                r.state = 'recovery';
+            }
+            else {
+                r.adoption.state = 'blocked';
+                r.adoption.message = '预演过程中宿主停止了。尚未写入任何文件。';
+                r.state = 'revealed';
+            }
+            changed = true;
+        }
+        if (changed) {
+            await this.store.save(r);
+        }
+        return changed;
+    }
+    dispose() {
+        if (this.disposal)
+            return this.disposal;
+        this.closing = true;
+        this.lifetime.abort();
+        for (const lr of this.live.values())
+            lr.controller.abort();
+        return this.disposal = this.finishDisposal();
+    }
+    async finishDisposal() {
+        await Promise.allSettled([...this.operations]);
+        await Promise.allSettled([...this.live.values()].map(lr => lr.done));
+        const errors = [];
+        for (const lr of this.live.values()) {
+            await this.closeSharedBrowser(lr, true);
+            let changed = false;
+            for (const key of [...lr.previews.keys()]) {
+                try {
+                    await this.stopPreview(lr, key);
+                    const candidate = lr.record.candidates.find(c => c.label === key);
+                    if (candidate)
+                        delete candidate.preview;
+                    changed = true;
+                }
+                catch (error) {
+                    errors.push(error);
+                    lr.record.leftovers = [...new Set([...(lr.record.leftovers ?? []), `预览 ${key} 等待清理：${error.message}`])];
+                    changed = true;
+                }
+            }
+            if (changed) {
+                try {
+                    await this.persist(lr.record);
+                }
+                catch (error) {
+                    errors.push(error);
+                }
+            }
+        }
+        for (const runId of this.owners.keys()) {
+            try {
+                await this.releaseOwnership(runId, true);
+            }
+            catch (error) {
+                errors.push(error);
+            }
+        }
+        this.live.clear();
+        if (errors.length)
+            throw new AggregateError(errors, '部分比较资源没有停止或保存，请查看历史记录并重试清理');
+    }
+    assertOpen() {
+        if (this.closing)
+            throw new BusyError('比较服务正在停止，请等待宿主重新启动后再试');
+    }
+    operation(fn, runId) {
+        const pending = Promise.resolve().then(() => { this.assertOpen(); return runId === undefined ? fn() : this.withOwnership(runId, fn); });
+        this.operations.add(pending);
+        const remove = () => { this.operations.delete(pending); };
+        void pending.then(remove, remove);
+        return pending;
+    }
+    async ensureOwnership(runId, mode = 'action') {
+        if (!isRunId(runId))
+            throw new Error('invalid run identifier');
+        let pending = this.owners.get(runId);
+        if (!pending) {
+            pending = (async () => {
+                const lease = await this.store.acquireLock(`owner-${runId}`, { busyMessage: '另一个宿主正在管理这次比较；请回到原窗口操作，或等它关闭后重试' });
+                try {
+                    const r = mode === 'start' ? undefined : await this.store.load(runId);
+                    const reason = r && uncoordinatedReason(r);
+                    if (reason)
+                        throw new BusyError(reason);
+                    if (mode === 'action' && r && await this.recoverRecord(r))
+                        this.opts.onUpdate?.(r);
+                    return lease;
+                }
+                catch (error) {
+                    lease.release();
+                    throw error;
+                }
+            })();
+            this.owners.set(runId, pending);
+            const acquired = pending;
+            void acquired.catch(() => { if (this.owners.get(runId) === acquired)
+                this.owners.delete(runId); });
+        }
+        await pending;
+    }
+    async withOwnership(runId, fn, mode = 'action') {
+        this.ownerUses.set(runId, (this.ownerUses.get(runId) ?? 0) + 1);
+        try {
+            await this.ensureOwnership(runId, mode);
+            this.assertOpen();
+            return await fn();
+        }
+        finally {
+            const uses = (this.ownerUses.get(runId) ?? 1) - 1;
+            if (uses)
+                this.ownerUses.set(runId, uses);
+            else
+                this.ownerUses.delete(runId);
+            await this.releaseOwnership(runId);
+        }
+    }
+    async releaseOwnership(runId, force = false) {
+        const pending = this.owners.get(runId);
+        if (!pending)
+            return;
+        const lease = await pending.catch(() => undefined);
+        if (!force && (this.live.has(runId) || this.ownerUses.has(runId)))
+            return;
+        if (this.owners.get(runId) !== pending)
+            return;
+        this.owners.delete(runId);
+        lease?.release();
+    }
+    async control(r) {
+        if (this.closing)
+            return { allowed: false, reason: '比较服务正在停止' };
+        const reason = uncoordinatedReason(r);
+        if (reason)
+            return { allowed: false, reason };
+        if (this.owners.has(r.runId)) {
+            try {
+                await this.owners.get(r.runId);
+                const pending = this.adoptionControllers.get(r.runId);
+                return { allowed: !this.closing, ...(this.closing ? { reason: '比较服务正在停止' } : {}), ...(pending?.record.adoption?.state === 'rehearsing' ? { canCancelAdoption: true, adoptionCancellationRequested: pending.controller.signal.aborted } : {}) };
+            }
+            catch (error) {
+                return { allowed: false, reason: error instanceof BusyError ? error.message : '无法确认管理归属，当前仅可查看。请检查本地锁文件与访问权限后重试。' };
+            }
+        }
+        try {
+            const lease = await this.store.acquireLock(`owner-${r.runId}`, { busyMessage: 'foreign-running-owner' });
+            lease.release();
+            return { allowed: !this.closing, ...(this.closing ? { reason: '比较服务正在停止' } : {}) };
+        }
+        catch (error) {
+            if (error instanceof BusyError)
+                return error.message === 'foreign-running-owner'
+                    ? { allowed: false, retryable: true, reason: '另一个宿主正在管理这次比较。此处可查看结果；需要选择、停止、采用或清理时，请回到原窗口，或等它关闭后重试。' }
+                    : { allowed: false, reason: error.message };
+            return { allowed: false, reason: '无法确认管理归属，当前仅可查看。请检查本地锁文件与访问权限后重试。' };
+        }
+    }
+    async mustLoad(runId) {
+        const r = await this.get(runId);
+        if (r === undefined) {
+            if (await this.store.loadLegacy(runId))
+                throw new Error('这是旧版本留下的记录，只能查看');
+            throw new Error(`unknown run ${runId}`);
+        }
+        return r;
+    }
+    async fresh(runId) {
+        return this.live.get(runId)?.record ?? (await this.store.load(runId)) ?? this.mustLoad(runId);
+    }
+    async save(r) {
+        r.coordination = RUN_COORDINATION;
+        await this.store.save(r);
+        this.opts.onUpdate?.(r);
+    }
+    async mutate(runId, fn) {
+        await this.mustLoad(runId);
+        return this.serial(runId, async () => {
+            const r = await this.fresh(runId);
+            fn(r);
+            await this.save(r);
+            return r;
+        });
+    }
+}
+function uncoordinatedReason(r) {
+    if (r.coordination !== RUN_COORDINATION && needsRecovery(r)) {
+        return '这条旧记录没有宿主归属凭据，当前仅可查看。请先关闭旧版本实例，保留记录与副本，再处理其未完成资源；当前版本不会推断旧任务已经退出。';
+    }
+    return undefined;
+}
+function projectDirectory(root, projectPath) {
+    return projectPath ? path.join(root, ...projectPath.split('/')) : root;
+}
+function nothingToRun(record) {
+    return record.target !== undefined || record.acceptance.checks.commands.length === 0;
+}
+function needsRecovery(r) {
+    return r.state === 'running' || r.state === 'adopting' || r.candidates.some(c => !SETTLED.has(c.stage) || c.preview !== undefined);
+}
+class StageFailure extends Error {
+    stage;
+    failure;
+    constructor(stage, message, failure) {
+        super(message);
+        this.stage = stage;
+        this.failure = failure;
+    }
+}
+async function stopOwnedPreview(p) {
+    if (p.inProcess)
+        return;
+    const observed = await observeProcess(p.pid);
+    if (observed.state === 'unavailable')
+        throw new Error(`无法确认进程 ${p.pid} 的归属：${observed.reason}`);
+    if (observed.state === 'observed' && isPreviewProcess(p, observed.commandLine)) {
+        await killTree(p.pid);
+        if (!await waitGone(p.pid, 5000))
+            throw new Error(`预览进程 ${p.pid} 未退出`);
+    }
+}
+async function nameStatusOf(repo, from, to) {
+    const raw = await git(repo, ['diff', '--name-status', '-z', '--no-renames', from, to]);
+    const parts = raw.split('\0');
+    const out = [];
+    for (let i = 0; i + 1 < parts.length; i += 2)
+        if (parts[i] && parts[i + 1])
+            out.push({ status: parts[i], path: parts[i + 1] });
+    return out;
+}

@@ -1,0 +1,25 @@
+{
+  "name": "dev-teams",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    "./agent-teams": "./lib/agent-teams.js",
+    "./agent-team-roles": "./lib/agent-team-roles.js",
+    "./agent-teams-policy": "./lib/agent-teams-policy.js",
+    "./delegation-limits": "./lib/delegation-limits.js",
+    "./skill-subagent": "./lib/skill-subagent.js",
+    "./handoff-contract": "./lib/handoff-contract.js",
+    "./auto-continue": "./lib/auto-continue.js",
+    "./autonomy": "./lib/autonomy.js",
+    "./goal-policy": "./lib/goal-policy.js",
+    "./workflow-policy": "./lib/workflow-policy.js",
+    "./work-mode": "./lib/work-mode.js",
+    "./evidence-ledger": "./lib/evidence-ledger.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

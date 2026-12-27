@@ -1,0 +1,39 @@
+- insert:
+    - id: openspec-workflow
+      name: dsh-openspec-workflow
+    - id: atlassian
+      name: dsh-plugin-atlassian
+      config:
+        redirectPort: !!js Number(process.env.DEVDSH_ATLASSIAN_PORT || 3334)
+        board:
+          jql: 'statusCategory != Done ORDER BY updated DESC'
+          limit: 50
+          timeoutMs: 90000
+          promptTemplate: ''
+    - id: taskboard-desktop
+      name: '@shengsheng/dsh-taskboard/desktop'
+    - id: telegram
+      name: dsh-telegram
+      disabled: !!js "!(process.env.DSH_TELEGRAM_TOKEN && process.env.DSH_TELEGRAM_ALLOWED_USER_IDS)"
+      config:
+        allowAllUsers: false
+    - id: dev-admin-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: dev-admin
+        includeDefaultRoots: false
+        customSkillDirs:
+          - !!js process.env.DEVDSH_EXTENSIONS + '/skills'
+          - !!js process.env.DEVDSH_EXTENSIONS + '/plugins/dsh-taskboard/skills'
+    - id: agent-message
+      name: 'dsh-agent-message'
+    - id: dsh-selection-ask
+      name: 'dsh-selection-ask'
+    - id: stream-rules
+      name: '@jiesou/dsh-stream-rules'
+    - id: taskboard
+      name: '@shengsheng/dsh-taskboard'
+      config:
+        databasePath: !!js dshHomePath('taskboard/tasks.sqlite')
+        attachmentRoot: !!js dshHomePath('taskboard/attachments')
+        enableAutomation: false

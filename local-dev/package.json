@@ -1,0 +1,44 @@
+{
+  "name": "devdsh-local-extensions",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test plugins/dev-teams/test/port.test.js plugins/dev-memory/test/memory.test.js plugins/dev-models/test/model-orchestration.test.js plugins/dev-models/integration/model-role.js plugins/dsh-agent-compare/integration/web-routes.js plugins/dev-workspace/workspace.test.js test/*.test.mjs"
+  },
+  "dependencies": {
+    "@firecrawl/anydoc": "0.1.9",
+    "@firecrawl/pdf-inspector-wasm": "1.14.2",
+    "@fission-ai/openspec": "1.12.0",
+    "@j1nn0/agent-handoff": "0.1.1",
+    "@j1nn0/agent-progress": "0.1.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@resvg/resvg-js": "2.6.2",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "beautiful-mermaid": "1.1.3",
+    "bonjour-service": "1.3.0",
+    "chokidar": "5.0.0",
+    "diff": "9.0.0",
+    "fast-xml-parser": "5.12.2",
+    "fflate": "0.8.3",
+    "iconv-lite": "0.7.3",
+    "ignore": "7.0.5",
+    "mdast-util-from-markdown": "2.0.3",
+    "playwright-core": "1.65.1",
+    "potrace": "2.1.8",
+    "puppeteer-core": "25.16.0",
+    "qrcode": "1.5.4",
+    "schemastery": "3.18.0",
+    "selfsigned": "5.5.0",
+    "semver": "7.8.6",
+    "ssh2": "1.17.0",
+    "undici": "7.30.2",
+    "use-sync-external-store": "1.6.0",
+    "ws": "8.23.2",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.1"
+  }
+}

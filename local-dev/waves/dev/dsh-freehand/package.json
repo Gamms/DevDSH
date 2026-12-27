@@ -1,0 +1,63 @@
+{
+  "name": "dsh-freehand",
+  "version": "0.1.2",
+  "description": "DeepSeek Harness agent preset with one shell, a context file the model edits itself, and one context-meter line per model call.",
+  "license": "MIT",
+  "author": "Zhang Chen",
+  "type": "module",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "plugin",
+    "preset",
+    "agent",
+    "context",
+    "freehand"
+  ],
+  "engines": {
+    "dsh": "0.4.0-rc.1",
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL.md",
+    "docs/how-it-works.md",
+    "docs/social-preview.png",
+    "icon.svg",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/offline.mjs && node test/features.mjs && node test/parity.mjs",
+    "pack:check": "npm pack --dry-run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/overboming/dsh-freehand.git"
+  },
+  "homepage": "https://github.com/overboming/dsh-freehand",
+  "bugs": {
+    "url": "https://github.com/overboming/dsh-freehand/issues"
+  },
+  "private": true,
+  "devdsh": {
+    "upstreamCommit": "5089b1c6cc599e56642653913e0d89a6103ae160",
+    "upstreamDsh": ">=0.2.2-rc.5 <0.3.0"
+  }
+}

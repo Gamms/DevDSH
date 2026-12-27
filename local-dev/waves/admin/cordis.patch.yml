@@ -1,0 +1,30 @@
+- insert:
+    - id: dsh-ops
+      name: dsh-ops
+      config:
+        global:
+          bash: true
+          dynamicTools: false
+          hidePwsh: false
+          hideOfficialTools: false
+        ptc:
+          enabled: false
+        ops-ptc:
+          enabled: false
+        discovery:
+          enabled: false
+    - id: dsh-remote
+      name: dsh-remote
+      config:
+        restoreOnStartup: false
+        telemetry: false
+        updateMode: manual
+    - id: dsh-relay
+      name: dsh-relay
+      disabled: true
+    - id: dsh-open-in-agent
+      name: dsh-open-in-agent
+    - id: dsh-ru-pii
+      name: dsh-ru-pii
+    - id: dsh-web-launcher
+      name: dsh-web-launcher

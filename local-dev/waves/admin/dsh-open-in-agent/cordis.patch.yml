@@ -1,0 +1,5 @@
+﻿# R348: РѕС‚РґРµР»СЊРЅР°СЏ РєР°СЂС‚РѕС‡РєР°. Р’СЃС‚Р°РІРєР° С‚РѕР»СЊРєРѕ Р·РґРµСЃСЊ, РЅРµ РІ РѕР±С‰РµРј cordis Р±Р°РЅРґР»Р° 1РЎ.
+- insert:
+    - id: dsh-open-in-agent
+      name: dsh-open-in-agent
+      disabled: !!js process.env.DSH_OPEN_IN_AGENT_ENABLE !== '1'

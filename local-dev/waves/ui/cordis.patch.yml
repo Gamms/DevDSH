@@ -1,0 +1,53 @@
+- insert:
+    - id: dock-base
+      name: 'dock-base'
+    - id: dock-files
+      name: 'dock-files'
+    - id: dsh-activity-pane
+      name: 'dsh-activity-pane'
+    - id: dsh-always-status-bar
+      name: 'dsh-always-status-bar'
+    - id: dsh-annotation
+      name: '@changfenhuang/dsh-annotation'
+    - id: dsh-better-sidebar
+      name: 'dsh-better-sidebar'
+    - id: dsh-client-ui-message-edit
+      name: '@linxin666/dsh-client-ui-message-edit'
+    - id: dsh-composer-history
+      name: 'dsh-composer-history'
+    - id: dsh-drop-to-path
+      name: '@dsh-external/dsh-drop-to-path'
+    - id: dsh-effort-slider
+      name: 'dsh-effort-slider'
+    - id: dsh-file-mentions
+      name: 'dsh-file-mentions'
+    - id: dsh-genui
+      name: '@changfenhuang/dsh-genui'
+      config:
+        usageStats: false
+        usageReporting: false
+    - id: dsh-gui-customization
+      name: 'dsh-gui-customization'
+    - id: dsh-notification
+      name: 'dsh-notification'
+    - id: dsh-sleep-send
+      name: 'dsh-sleep-send'
+    - id: dsh-task-status
+      name: '@vlln/dsh-task-status'
+    - id: dsh-turn-navigator
+      name: 'dsh-turn-navigator'
+    - id: dsh-openwhispr
+      name: 'dsh-openwhispr'
+- insert:
+    - id: 'dsh-keyword-searcher:view'
+      name: 'dsh-keyword-searcher'
+- insert:
+    - id: dsh-plan-note
+      name: dsh-plan-note
+- insert:
+    - id: skill-mcp-panel
+      name: dsh-skill-mcp-panel
+- id: session-query-sqlite
+  config:
+    path: !!js process.env.DSH_SESSION_QUERY_DB || process.env.DSH_HOME + '/session-query.sqlite'
+    openAt: first-search

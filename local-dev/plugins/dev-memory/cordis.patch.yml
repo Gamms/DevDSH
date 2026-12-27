@@ -1,0 +1,18 @@
+- insert:
+    - id: dev-memory
+      name: dev-memory
+    - id: dev-memory-history-recall
+      name: dev-memory/history-recall
+    - id: dev-memory-knowledge
+      name: dev-memory/knowledge
+    - id: dev-memory-evolve-writer
+      name: dev-memory/evolve-writer
+    - id: dev-memory-context-import
+      name: dev-memory/context-import
+    - id: dev-memory-context-restore
+      name: dev-memory/context-restore
+      # Extends native compaction across presets and restores bounded context.
+    - id: dev-memory-project-context
+      name: dev-memory/project-context
+    - id: dev-memory-chat-token-budget
+      name: dev-memory/chat-token-budget

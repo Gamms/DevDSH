@@ -1,0 +1,30 @@
+- insert:
+    - id: llm-subscriptions
+      name: dsh-plugin-subscriptions
+    - id: dsh-routing-suite
+      name: dsh-routing-suite
+      config:
+        enabled: true
+        strategy: auto
+    - id: tokenledger
+      name: dsh-tokenledger
+      config:
+        database: !!js dshHomePath('tokenledger.sqlite')
+        sweepIntervalMs: 0
+        sweepOnStart: false
+    - id: dsh-context
+      name: dsh-context
+    - id: quality-review
+      name: dsh-quality-review
+      config:
+        enabled: !!js process.env.DEVDSH_REVIEW === 'on'
+        reviewer:
+          provider: !!js process.env.DEVDSH_REVIEW_PROVIDER || ''
+          model: !!js process.env.DEVDSH_REVIEW_MODEL || ''
+    - id: agent-compare
+      name: dsh-agent-compare
+    - id: vision-router
+      name: dsh-vision-router
+      config:
+        localOnlyVision: true
+        progressiveTools: false

@@ -1,0 +1,13 @@
+- insert:
+    - id: dev-workspace-services
+      name: dev-workspace/services
+    - id: dev-workspace-mobile-access
+      name: dev-workspace/mobile-access
+    - id: dev-workspace-external-directories
+      name: dev-workspace/external-directories
+    - id: dev-workspace-keep-awake
+      name: dev-workspace/keep-awake
+    - id: dev-workspace-net-diagnostics
+      name: dev-workspace/net-diagnostics
+    - id: dev-workspace-document-library
+      name: dev-workspace/document-library
