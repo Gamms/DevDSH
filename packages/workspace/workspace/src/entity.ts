@@ -121,7 +121,10 @@ export class WorkspaceEntity implements Workspace {
     return this.host.environments().mainDirectory(this.defaultEnvironmentId)
   }
 
-  /** Check only the main directory, matching the single-folder plugin contract. */
+  /**
+   * Check the default environment's main directory for single-folder plugins.
+   * @returns `ok` when the directory is available, or `missing-dir` when it is unavailable.
+   */
   async status(): Promise<'ok' | 'missing-dir'> {
     const missing = await this.host.environments().unavailable([{ kind: 'dir', path: this.path }])
     return missing.length === 0 ? 'ok' : 'missing-dir'

@@ -417,6 +417,7 @@ declare module '@deepseek-ai/cordis' {
     /**
      * Resolve the route before prompt assembly and on explicit retries.
      * Returning the current route keeps the captured prompt on a retry.
+     * @param payload - the requesting agent, turn and step numbers, and the turn's cancellation signal.
      * @mode waterfall
      */
     'agent/resolve-route'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<Readonly<ModelSelection>>): Promise<Readonly<ModelSelection>>

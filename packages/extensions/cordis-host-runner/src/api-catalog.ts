@@ -7003,6 +7003,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: 'the finished attempt and the turn abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/resolve-route',
+    mode: 'waterfall',
+    signature: '\'agent/resolve-route\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<Readonly<ModelSelection>>): Promise<Readonly<ModelSelection>>',
+    summary: 'Resolve the route before prompt assembly and on explicit retries.',
+    description: 'Resolve the route before prompt assembly and on explicit retries. Returning the current route keeps the captured prompt on a retry.',
+    parameters: [{ name: 'payload', description: 'the requesting agent, turn and step numbers, and the turn\'s cancellation signal.' }],
+  },
+  {
     name: 'agent/resumed',
     mode: 'emit',
     signature: '\'agent/resumed\'(this: Scoped<Agent>, payload: { agent: Agent; id: AgentPauseId; cancelled?: boolean }): void',
