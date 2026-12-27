@@ -2,9 +2,19 @@
 
 English | [中文](README.zh.md)
 
-**[Сборка, запуск и проверка на Windows](local-dev/SETUP.md) · [Расширения и Freehand](local-dev/)**
+**[Русский](local-dev/README.ru.md) · [DevDSH quick start](local-dev/README.md)**
 
-DevDSH is a Windows x64 distribution of DeepSeek Harness 0.4.0-rc.1 with separate Web and Desktop profiles and 58 extensions. Select Freehand in a new chat to manage context in your project. The [build guide](local-dev/SETUP.md) covers dependencies, native tools, launchers and tests. The original Harness documentation follows.
+DevDSH is a Windows x64 distribution of DeepSeek Harness 0.4.0-rc.1 with separate Web and Desktop profiles and 58 extensions. Open a project in standard mode for OpenSpec, skills and agent teams. Select Freehand in a new chat for a single shell tool and a context file you can inspect.
+
+| I want to… | DevDSH guide |
+| --- | --- |
+| Run a source checkout | [Build Web and Desktop](local-dev/guides/setup/README.md) |
+| Try a portable build | [Verify the folder and start a client](local-dev/portable/README.md) |
+| Connect a model or tracker | [Profiles and configuration](local-dev/guides/configuration/README.md) |
+| Find a plugin and its version | [Extension catalog](local-dev/guides/extensions/README.md) |
+| Update, roll back or diagnose a failure | [Maintenance](local-dev/guides/maintenance/README.md) |
+
+The sections below describe the upstream Harness project. For this distribution, use the DevDSH launchers above.
 
 # DeepSeek Harness
 

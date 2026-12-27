@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /devdsh:
-  en: 06c78939e2e0809d
-  zh: 0fdb0f9d17f5f93f
+  en: e220d89e0a509453
+  zh: f4fe7bd2317e74d8
 /deepseek-harness:
   en: dec7acf71149d381
   zh: 13ed68011a93aeec

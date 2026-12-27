@@ -1,6 +1,6 @@
 # AGENTS.md
 
-For the Windows build, use [the DevDSH setup guide](local-dev/SETUP.md). The launchers are `harness-web.cmd` and `harness-desktop.cmd`. DevDSH keeps its profile templates, plugins, integration tests and portable build scripts under `local-dev/`. Keep conversation data, credentials and generated runtimes out of Git.
+For the Windows build, use [the DevDSH setup guide](local-dev/guides/setup/README.md). Keep the English, simplified Chinese and Russian manuals in `local-dev/`, `local-dev/guides/` and `local-dev/portable/` aligned. Run `node --test local-dev/test/documentation.test.mjs` to check the guides against the package manifests. The launchers are `harness-web.cmd` and `harness-desktop.cmd`. DevDSH keeps its profile templates, plugins, integration tests and portable build scripts under `local-dev/`. Keep conversation data, credentials and generated runtimes out of Git.
 
 DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.md](docs/architecture.md) before changing `packages/`; follow [docs/AGENTS.md](docs/AGENTS.md) for documentation.
 

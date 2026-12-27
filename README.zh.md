@@ -2,9 +2,19 @@
 
 [English](README.md) | 中文
 
-**[在 Windows 上构建、启动和验证（俄语）](local-dev/SETUP.md) · [扩展和 Freehand（俄语）](local-dev/)**
+**[Русский](local-dev/README.ru.md) · [DevDSH 快速入门](local-dev/README.zh.md)**
 
-DevDSH 是面向 Windows x64 的 DeepSeek Harness 0.4.0-rc.1 发行版，提供独立的 Web 和桌面端配置以及 58 个扩展。在新会话中选择 Freehand 即可在项目内管理上下文。[构建指南](local-dev/SETUP.md) 介绍依赖项、原生工具、启动脚本和测试。下文为原版 Harness 文档。
+DevDSH 是面向 Windows x64 的 DeepSeek Harness 0.4.0-rc.1 发行版，提供独立的 Web 和桌面端配置以及 58 个扩展。使用标准模式可以在项目中运行 OpenSpec、技能和智能体团队。在新会话中选择 Freehand 模式，即可使用单一终端工具和可查看的上下文文件。
+
+| 使用场景 | DevDSH 指南 |
+| --- | --- |
+| 从源码运行 | [构建 Web 和桌面端](local-dev/guides/setup/README.zh.md) |
+| 试用便携版 | [校验目录并启动客户端](local-dev/portable/README.zh.md) |
+| 连接模型或任务管理系统 | [客户端配置与集成](local-dev/guides/configuration/README.zh.md) |
+| 查找插件及其版本 | [扩展目录](local-dev/guides/extensions/README.zh.md) |
+| 更新、回滚或排查故障 | [维护指南](local-dev/guides/maintenance/README.zh.md) |
+
+以下内容介绍上游 Harness 项目。使用此发行版时，请按上方的 DevDSH 指南启动。
 
 # DeepSeek Harness
 

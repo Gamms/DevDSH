@@ -115,7 +115,10 @@ for (const file of ['lib','renderer','resources','scripts/node-bin','package.jso
 copy(join(desktop, 'node_modules/electron/dist'), join(dest, 'electron'))
 copy(primary, join(dest, 'primary-runtime'))
 console.log('Copied desktop runtime')
-for (const part of ['plugins','waves','skills','package.json','prepare.mjs','cordis.patch.yml','extra.patch.yml','README.md']) {
+const guides = ['README.md', 'README.zh.md', 'README.ru.md']
+const chapters = ['setup', 'configuration', 'extensions', 'maintenance']
+const documentation = [...guides, ...chapters.flatMap(chapter => guides.map(file => join('guides', chapter, file)))]
+for (const part of ['plugins','waves','skills','package.json','prepare.mjs','cordis.patch.yml','extra.patch.yml', ...documentation]) {
   copy(join(local, part), join(dest, 'local-dev', part), (n, key) =>
     !/^(?:test|tests|node_modules|\.gitignore)$/.test(n)
     && !/^(?:dsh-agent-compare|dev-models)\/integration$/.test(key) && !/(?:smoke|\.test)\.m?js$/.test(n) && !/^(?:admin\/dsh-ops\/native|admin\/provision-runtime.ps1)$/.test(key))
@@ -126,7 +129,7 @@ const cli = join(dest,'local-dev/node_modules/.bin')
 mkdirSync(cli, {recursive:true})
 writeFileSync(join(cli, 'openspec.cmd'), '@echo off\r\nnode "%~dp0..\\@fission-ai\\openspec\\bin\\openspec.js" %*\r\n')
 for (const name of ['LICENSE', 'NOTICE']) if (existsSync(join(root, name))) copy(join(root, name),join(dest,name))
-for (const file of ['launch.cmd','DevDSH-Web.cmd','DevDSH-Desktop.cmd','manage.cmd','manage.mjs','release.mjs','README.md']) {
+for (const file of ['launch.cmd','DevDSH-Web.cmd','DevDSH-Desktop.cmd','manage.cmd','manage.mjs','release.mjs', ...guides]) {
   copy(join(import.meta.dirname, file),join(out,file))
 }
 writeFileSync(join(out, 'current.txt'), id + '\r\n')
