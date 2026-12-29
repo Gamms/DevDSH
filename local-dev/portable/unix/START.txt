@@ -1,0 +1,26 @@
+DevDSH 0.4.0-rc.1  |  TARGET  |  Web + Desktop
+https://github.com/Gamms/DevDSH/releases/tag/v0.4.0-rc.1
+
+Desktop     ./DevDSH-Desktop.EXT
+Web         ./DevDSH-Web.EXT
+
+Русский
+Откройте терминал в папке DevDSH и выполните одну из команд выше от обычного пользователя.
+Для Web откройте ссылку из терминала на этом компьютере. Остановить сервер можно через Ctrl+C.
+Выберите провайдера модели, откройте папку проекта и создайте чат. Freehand использует Bash.
+Данные клиентов хранятся отдельно в data/home и data/desktop. Сохраните data перед обновлением.
+Справка по расширениям и OpenSpec находится в versions/0.4.0-rc.1/local-dev/README.ru.md.
+Команды .cmd и инструкция по NTFS в справке относятся только к Windows.
+
+English
+Run either command above from this directory as a regular user. For Web, open the private URL
+printed in the terminal on this computer. Press Ctrl+C to stop the server. Choose a provider,
+open a project and start a chat. Freehand uses Bash. Back up data/home and data/desktop before
+upgrading. See versions/0.4.0-rc.1/local-dev/README.md for OpenSpec and extension guides.
+The .cmd and NTFS instructions in those guides apply only to Windows.
+
+简体中文
+请以普通用户身份从此目录运行上面的一条命令。使用 Web 时，请在本机打开终端中的私密链接。
+按 Ctrl+C 停止服务。连接模型提供商，打开项目并新建对话。Freehand 使用 Bash。
+升级前请备份 data/home 和 data/desktop。扩展和 OpenSpec 指南见 versions/0.4.0-rc.1/local-dev/README.zh.md。
+指南中的 .cmd 命令和 NTFS 说明仅适用于 Windows。

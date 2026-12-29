@@ -1,0 +1,254 @@
+{
+  "@anthropic-ai_claude-agent-sdk-darwin-arm64@0.3.263.tgz": [
+    "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.263.tgz",
+    "d4abc03ae93e556996dbcefe32b01016dc2f9ae96fec2262f48d30177ce3fce4"
+  ],
+  "@anthropic-ai_claude-agent-sdk-darwin-x64@0.3.263.tgz": [
+    "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.263.tgz",
+    "4dfca0f909e135d737d33c58449830205f6e23a80a1451e393cd8984e714dea7"
+  ],
+  "@anthropic-ai_claude-agent-sdk-linux-x64@0.3.263.tgz": [
+    "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.263.tgz",
+    "f07fcb22da213dae5c03bdc01c37f4cc0588441e1128220102fdeb8f25f4dd63"
+  ],
+  "@deepseek-ai_libreoffice-kit-darwin-arm64@0.2.4.tgz": [
+    "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-darwin-arm64/-/libreoffice-kit-darwin-arm64-0.2.4.tgz",
+    "6a56ca010fd72ad84cfbb2c34da7d47d82bf504b5272d9a4424738126d653918"
+  ],
+  "@deepseek-ai_libreoffice-kit-darwin-x64@0.2.4.tgz": [
+    "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-darwin-x64/-/libreoffice-kit-darwin-x64-0.2.4.tgz",
+    "c80cc80fb193a1ab3863d9323cffc139dce519c1b16753e4044b1c57b18beab9"
+  ],
+  "@deepseek-ai_libreoffice-kit-linux-x64-glibc@0.2.4.tgz": [
+    "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-linux-x64-glibc/-/libreoffice-kit-linux-x64-glibc-0.2.4.tgz",
+    "c0c0b6e0f574a2f5378d07827aee7cfe085608f6acf144e1e34f95639836531b"
+  ],
+  "@deepseek-ai_node-addon-system-darwin-arm64@0.1.2.tgz": [
+    "https://registry.npmjs.org/@deepseek-ai/node-addon-system-darwin-arm64/-/node-addon-system-darwin-arm64-0.1.2.tgz",
+    "6f5119eb189a2b1e03e87320ebbed0cab71488cda113e55d4279e3e1ddc37758"
+  ],
+  "@deepseek-ai_node-addon-system-darwin-x64@0.1.2.tgz": [
+    "https://registry.npmjs.org/@deepseek-ai/node-addon-system-darwin-x64/-/node-addon-system-darwin-x64-0.1.2.tgz",
+    "c1a9824af7a99b6bba383d5822af9a7d369367154fe8d2a18fbca4d7c51bb701"
+  ],
+  "@deepseek-ai_node-addon-system-linux-x64@0.1.2.tgz": [
+    "https://registry.npmjs.org/@deepseek-ai/node-addon-system-linux-x64/-/node-addon-system-linux-x64-0.1.2.tgz",
+    "77fb771bee2133c3ffd1f96c7b9435ddb1ccaee72b6814f6f4391343a611cc20"
+  ],
+  "@esbuild_darwin-arm64@0.28.1.tgz": [
+    "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.28.1.tgz",
+    "5d64cc9bc527d598450b5f8d47ff293eb9f3aea38dd9eff67fd55d228c5ccb43"
+  ],
+  "@esbuild_darwin-arm64@0.28.2.tgz": [
+    "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.28.2.tgz",
+    "1980cde09749094452b20d36ff267585ccb3f72749c7bc97291cd9996ccf5a2a"
+  ],
+  "@esbuild_darwin-x64@0.28.1.tgz": [
+    "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.28.1.tgz",
+    "4cc582287781c171f5ac2d216dc15ab1c40bc83bff59803211a68b66e0c762cb"
+  ],
+  "@esbuild_darwin-x64@0.28.2.tgz": [
+    "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.28.2.tgz",
+    "abb6a7a895aaf2cc0df36fecc3bf0042479ffec51a643a056d54e9109f27db55"
+  ],
+  "@esbuild_linux-x64@0.28.1.tgz": [
+    "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.1.tgz",
+    "9ed00ab5330c94386f3273eda99a1fb0e8f37cfd6cb5270e4ad2fe3527da3546"
+  ],
+  "@esbuild_linux-x64@0.28.2.tgz": [
+    "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz",
+    "9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6"
+  ],
+  "@firecrawl_anydoc-darwin-arm64@0.1.9.tgz": [
+    "https://registry.npmjs.org/@firecrawl/anydoc-darwin-arm64/-/anydoc-darwin-arm64-0.1.9.tgz",
+    "474defd7e29bd848f4e9aae0acafa6dd6caef63bbd3c3ca180c007caef83da4a"
+  ],
+  "@firecrawl_anydoc-darwin-x64@0.1.9.tgz": [
+    "https://registry.npmjs.org/@firecrawl/anydoc-darwin-x64/-/anydoc-darwin-x64-0.1.9.tgz",
+    "75583529774e3d62e0f132358f9037d3e8f029e11a696600befcb7a627733342"
+  ],
+  "@firecrawl_anydoc-linux-x64-gnu@0.1.9.tgz": [
+    "https://registry.npmjs.org/@firecrawl/anydoc-linux-x64-gnu/-/anydoc-linux-x64-gnu-0.1.9.tgz",
+    "ee6034cdd5a5e8f0f5e1f47f89dbee00d51d1c15e464d64d08b691db71cff9b2"
+  ],
+  "@img_sharp-darwin-arm64@0.35.5.tgz": [
+    "https://registry.npmjs.org/@img/sharp-darwin-arm64/-/sharp-darwin-arm64-0.35.5.tgz",
+    "52168af984c322e5548bebfb437a9976244824338ea5b8a5b1e0cdaaf06480cb"
+  ],
+  "@img_sharp-darwin-x64@0.35.5.tgz": [
+    "https://registry.npmjs.org/@img/sharp-darwin-x64/-/sharp-darwin-x64-0.35.5.tgz",
+    "56c3308ae36d93bb9332217d78a330505c2c710d874d24354116629a035fdcd7"
+  ],
+  "@img_sharp-libvips-darwin-arm64@1.3.4.tgz": [
+    "https://registry.npmjs.org/@img/sharp-libvips-darwin-arm64/-/sharp-libvips-darwin-arm64-1.3.4.tgz",
+    "e8350e62344d027995ef46cdd97a5ea1c88bc54ab82ab8c3fcb0c076d839675f"
+  ],
+  "@img_sharp-libvips-darwin-x64@1.3.4.tgz": [
+    "https://registry.npmjs.org/@img/sharp-libvips-darwin-x64/-/sharp-libvips-darwin-x64-1.3.4.tgz",
+    "02a59a80669f04591bb050398e3fe2aa1a736624339e6aeafb9a7f33d3599b4f"
+  ],
+  "@img_sharp-libvips-linux-x64@1.3.4.tgz": [
+    "https://registry.npmjs.org/@img/sharp-libvips-linux-x64/-/sharp-libvips-linux-x64-1.3.4.tgz",
+    "e371cb713fc8822c96a0d3fb60a3d092799d0aefab6d7f1fb3b72d8d75f1d109"
+  ],
+  "@img_sharp-linux-x64@0.35.5.tgz": [
+    "https://registry.npmjs.org/@img/sharp-linux-x64/-/sharp-linux-x64-0.35.5.tgz",
+    "556787285d3244c07686a355de5b5a4c4d0019a12785bf24764e756a96ea3334"
+  ],
+  "@koromix_koffi-darwin-arm64@3.1.1.tgz": [
+    "https://registry.npmjs.org/@koromix/koffi-darwin-arm64/-/koffi-darwin-arm64-3.1.1.tgz",
+    "643b97fe486b07951232b999a25b18f5c271bf63d60335508967e11f1536d0c2"
+  ],
+  "@koromix_koffi-darwin-x64@3.1.1.tgz": [
+    "https://registry.npmjs.org/@koromix/koffi-darwin-x64/-/koffi-darwin-x64-3.1.1.tgz",
+    "5bc81e18c68584e2e487df36d0b748eaa9060032e2dccdc6e2a5d2a569db6f46"
+  ],
+  "@koromix_koffi-linux-x64@3.1.1.tgz": [
+    "https://registry.npmjs.org/@koromix/koffi-linux-x64/-/koffi-linux-x64-3.1.1.tgz",
+    "0b4038a46282a354aab77d6d05059ac8a8fccb0dfd231b4c18acb8623953d1fe"
+  ],
+  "@openai_codex@0.153.4-darwin-arm64.tgz": [
+    "https://registry.npmjs.org/@openai/codex/-/codex-0.153.4-darwin-arm64.tgz",
+    "535d301b49131abfda3264f959fb0defa40bbc306976d98ddbc15c424636c55c"
+  ],
+  "@openai_codex@0.153.4-darwin-x64.tgz": [
+    "https://registry.npmjs.org/@openai/codex/-/codex-0.153.4-darwin-x64.tgz",
+    "5e468958503c60e940b1b1af3fe2064c16fd141f1607111caf99f2c0a0e80725"
+  ],
+  "@openai_codex@0.153.4-linux-x64.tgz": [
+    "https://registry.npmjs.org/@openai/codex/-/codex-0.153.4-linux-x64.tgz",
+    "54818cb9fce3360cc6e44cfc5a96952cd5c1243efb43cbe488e11dda84663e08"
+  ],
+  "@resvg_resvg-js-darwin-arm64@2.6.2.tgz": [
+    "https://registry.npmjs.org/@resvg/resvg-js-darwin-arm64/-/resvg-js-darwin-arm64-2.6.2.tgz",
+    "15b46d346a220a38592423a986e8c5d10b740aa5cf6cf4755585738b4538daa8"
+  ],
+  "@resvg_resvg-js-darwin-x64@2.6.2.tgz": [
+    "https://registry.npmjs.org/@resvg/resvg-js-darwin-x64/-/resvg-js-darwin-x64-2.6.2.tgz",
+    "92e243f9f57c6e6dcdf02899a8349a4a8fded9354434c15c5b274038c924b5ec"
+  ],
+  "@resvg_resvg-js-linux-x64-gnu@2.6.2.tgz": [
+    "https://registry.npmjs.org/@resvg/resvg-js-linux-x64-gnu/-/resvg-js-linux-x64-gnu-2.6.2.tgz",
+    "ead221101ab0c8f27821c6ad4e65259ff6796d49978831b2992abb0ecdbaf96a"
+  ],
+  "@rolldown_binding-darwin-arm64@1.2.7.tgz": [
+    "https://registry.npmjs.org/@rolldown/binding-darwin-arm64/-/binding-darwin-arm64-1.2.7.tgz",
+    "b112fad0dec0e5faabb78bca35f28ec48b2629e53c4c7e77e44b57b463f04568"
+  ],
+  "@rolldown_binding-darwin-x64@1.2.7.tgz": [
+    "https://registry.npmjs.org/@rolldown/binding-darwin-x64/-/binding-darwin-x64-1.2.7.tgz",
+    "215445326b9e7d055f79f6acfca0951abb322d41465df00201bbb1888c291a1a"
+  ],
+  "@rolldown_binding-linux-x64-gnu@1.2.7.tgz": [
+    "https://registry.npmjs.org/@rolldown/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.2.7.tgz",
+    "ab1d70c96059499e722f4b86329cd878886803b60b2149fbc86b8ddbc2a2af07"
+  ],
+  "@trycua_cua-driver-darwin-arm64@0.28.0.tgz": [
+    "https://registry.npmjs.org/@trycua/cua-driver-darwin-arm64/-/cua-driver-darwin-arm64-0.28.0.tgz",
+    "9a7cddd8d44d929b8b9f47e32f8d9820475b14b89dbf974db07729ea95950e04"
+  ],
+  "@trycua_cua-driver-darwin-x64@0.28.0.tgz": [
+    "https://registry.npmjs.org/@trycua/cua-driver-darwin-x64/-/cua-driver-darwin-x64-0.28.0.tgz",
+    "cc3a536156b30630dcaacc5f68f3fe331f1d3aaf294b1c23b2914550cff958cf"
+  ],
+  "@trycua_cua-driver-linux-x64-gnu@0.28.0.tgz": [
+    "https://registry.npmjs.org/@trycua/cua-driver-linux-x64-gnu/-/cua-driver-linux-x64-gnu-0.28.0.tgz",
+    "f7c74d22b220c208c073f65a055b5db3b0c9d2d2e43eba00c6071fb329e5bd0a"
+  ],
+  "@ubjs_node-darwin-arm64@0.31.0-3.tgz": [
+    "https://registry.npmjs.org/@ubjs/node-darwin-arm64/-/node-darwin-arm64-0.31.0-3.tgz",
+    "206201d85b7e1e5763bd1c3b2deaa46af6e367d3799554080f2293723e3b162e"
+  ],
+  "@ubjs_node-darwin-x64@0.31.0-3.tgz": [
+    "https://registry.npmjs.org/@ubjs/node-darwin-x64/-/node-darwin-x64-0.31.0-3.tgz",
+    "3d141850b34d9d6a03508b1a20dbda6c1263d80798a303a6d0de656754575cc3"
+  ],
+  "@ubjs_node-linux-x64-gnu@0.31.0-3.tgz": [
+    "https://registry.npmjs.org/@ubjs/node-linux-x64-gnu/-/node-linux-x64-gnu-0.31.0-3.tgz",
+    "08e05d837c6b3faefdd3e77ac3155c2654392a62d241961bcccc221f3783170a"
+  ],
+  "@vscode_ripgrep-darwin-arm64@1.18.0.tgz": [
+    "https://registry.npmjs.org/@vscode/ripgrep-darwin-arm64/-/ripgrep-darwin-arm64-1.18.0.tgz",
+    "7daab9e8579fdfb820e0460e45e078c7e88cc8c3d996ff5ad3e3a6be29e098cc"
+  ],
+  "@vscode_ripgrep-darwin-x64@1.18.0.tgz": [
+    "https://registry.npmjs.org/@vscode/ripgrep-darwin-x64/-/ripgrep-darwin-x64-1.18.0.tgz",
+    "aa947ecde1761b0dd82de23ac3d99cfe31fc6f5595e451cf1016cd81f5e9cfab"
+  ],
+  "@vscode_ripgrep-linux-x64@1.18.0.tgz": [
+    "https://registry.npmjs.org/@vscode/ripgrep-linux-x64/-/ripgrep-linux-x64-1.18.0.tgz",
+    "8cc06e25e29f9c258ee9a09eecd7707c1ea2e99d9e76151e53dbe39f8d6b4a09"
+  ],
+  "@wecom_cli-darwin-arm64@1.3.4.tgz": [
+    "https://registry.npmjs.org/@wecom/cli-darwin-arm64/-/cli-darwin-arm64-1.3.4.tgz",
+    "5bde6ec46fba8a52d3cc6d738619866bb5e3042b82a41dab2825212cee10a7bb"
+  ],
+  "@wecom_cli-darwin-x64@1.3.4.tgz": [
+    "https://registry.npmjs.org/@wecom/cli-darwin-x64/-/cli-darwin-x64-1.3.4.tgz",
+    "7ff30a0ac12a0c1a186851746515d6687faf52df799abbc60dde8b18d336710f"
+  ],
+  "@wecom_cli-linux-x64@1.3.4.tgz": [
+    "https://registry.npmjs.org/@wecom/cli-linux-x64/-/cli-linux-x64-1.3.4.tgz",
+    "d3abb09509d2f786e5dbfde40f8c8469fcdcde8b491a37a9be3a23af85875cf9"
+  ],
+  "dsh-ops@0.5.11.tgz": [
+    "https://registry.npmjs.org/dsh-ops/-/dsh-ops-0.5.11.tgz",
+    "e0350028b990969db546789ce2e1a4b54b01551482c1a473ad09c7c3ce28afa2"
+  ],
+  "electron-v44.11.5-darwin-arm64.zip": [
+    "https://github.com/electron/electron/releases/download/v44.11.5/electron-v44.11.5-darwin-arm64.zip",
+    "0bed9868a3074ec80af72d15c022a17e74aec52bd7057d207f33d48a6bf0f43b"
+  ],
+  "electron-v44.11.5-darwin-x64.zip": [
+    "https://github.com/electron/electron/releases/download/v44.11.5/electron-v44.11.5-darwin-x64.zip",
+    "c26253fb081f758a29412e51f21b00f6f79170e279dbb614bde428ed73d6be8a"
+  ],
+  "electron-v44.11.5-linux-x64.zip": [
+    "https://github.com/electron/electron/releases/download/v44.11.5/electron-v44.11.5-linux-x64.zip",
+    "765b846228245704d7796aaa8621b753cc5bbb9aec8d7ccd32c5fc268aa0348a"
+  ],
+  "lightningcss-darwin-arm64@1.33.0.tgz": [
+    "https://registry.npmjs.org/lightningcss-darwin-arm64/-/lightningcss-darwin-arm64-1.33.0.tgz",
+    "06e9d271513d7e3f08e680d5e48bb70543c13161ff41bc5b56934726d9a2e913"
+  ],
+  "lightningcss-darwin-x64@1.33.0.tgz": [
+    "https://registry.npmjs.org/lightningcss-darwin-x64/-/lightningcss-darwin-x64-1.33.0.tgz",
+    "c0b555fe6ec4c5c660503b1e87aad7ac90ba5af1e2cb1742155d485a39d5b973"
+  ],
+  "lightningcss-linux-x64-gnu@1.33.0.tgz": [
+    "https://registry.npmjs.org/lightningcss-linux-x64-gnu/-/lightningcss-linux-x64-gnu-1.33.0.tgz",
+    "fd485dfd57082c4ef864dd867fa87fd8e1a9b5d58ee85c2b76e28e42c8f3e1d3"
+  ],
+  "node-addon-require-builtin-darwin-arm64@0.1.10.tgz": [
+    "https://registry.npmjs.org/node-addon-require-builtin-darwin-arm64/-/node-addon-require-builtin-darwin-arm64-0.1.10.tgz",
+    "8fbb726fb16469349fd30255637c6386ffa3d3dc06faf7c9c538214469eba64b"
+  ],
+  "node-addon-require-builtin-darwin-x64@0.1.10.tgz": [
+    "https://registry.npmjs.org/node-addon-require-builtin-darwin-x64/-/node-addon-require-builtin-darwin-x64-0.1.10.tgz",
+    "2ad5b43bebae378d8cf8fecaf9b66fb730843b293b4543af8ae21a24b8bd11de"
+  ],
+  "node-addon-require-builtin-linux-x64-gnu@0.1.10.tgz": [
+    "https://registry.npmjs.org/node-addon-require-builtin-linux-x64-gnu/-/node-addon-require-builtin-linux-x64-gnu-0.1.10.tgz",
+    "37d379fcd755257955e4986d630fc2873f5bf3e5fe1b0ba2182b59caa5ed200d"
+  ],
+  "pnpm@11.28.5.tgz": [
+    "https://registry.npmjs.org/pnpm/-/pnpm-11.28.5.tgz",
+    "1ef4e447a68713656064f3f174c0f44719960a043a3fe2299169d08cf1dbf8ee"
+  ],
+  "sherpa-onnx-darwin-arm64@1.13.8.tgz": [
+    "https://registry.npmjs.org/sherpa-onnx-darwin-arm64/-/sherpa-onnx-darwin-arm64-1.13.8.tgz",
+    "e1abc1d9676478996574de922e55714d80b4500b860bc4e7349aa01cd0ea4929"
+  ],
+  "sherpa-onnx-darwin-x64@1.13.8.tgz": [
+    "https://registry.npmjs.org/sherpa-onnx-darwin-x64/-/sherpa-onnx-darwin-x64-1.13.8.tgz",
+    "3e583d3423160cb8a0f9316008e293ad9a6b66c63e1966ad399a88300390fbaa"
+  ],
+  "sherpa-onnx-linux-x64@1.13.8.tgz": [
+    "https://registry.npmjs.org/sherpa-onnx-linux-x64/-/sherpa-onnx-linux-x64-1.13.8.tgz",
+    "13291bcd825da5858ca27a35443e9a2c229a40616c0910086de2db12c5c9312c"
+  ],
+  "win.zip": [
+    "https://github.com/Gamms/DevDSH/releases/download/v0.4.0-rc.1/DevDSH-0.4.0-rc.1-win-x64.zip",
+    "5a551ba8980d40fa2b4d94865b744a75e99d344aa01b8c5c33c6b594f512881a"
+  ]
+}
